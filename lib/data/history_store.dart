@@ -6,6 +6,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 class HistoryEntry {
   final String id;
   final DateTime createdAt;
+
+  /// Имя, заданное пользователем (объект, классификация фильтра).
+  final String name;
   final String modeTitle;
   final int modeIndex;
   final Map<String, double> values;
@@ -13,6 +16,7 @@ class HistoryEntry {
   const HistoryEntry({
     required this.id,
     required this.createdAt,
+    this.name = '',
     required this.modeTitle,
     required this.modeIndex,
     required this.values,
@@ -21,6 +25,7 @@ class HistoryEntry {
   Map<String, dynamic> toJson() => {
         'id': id,
         'createdAt': createdAt.toIso8601String(),
+        'name': name,
         'modeTitle': modeTitle,
         'modeIndex': modeIndex,
         'values': values,
@@ -29,11 +34,15 @@ class HistoryEntry {
   factory HistoryEntry.fromJson(Map<String, dynamic> j) => HistoryEntry(
         id: j['id'] as String,
         createdAt: DateTime.parse(j['createdAt'] as String),
+        name: j['name'] as String? ?? '',
         modeTitle: j['modeTitle'] as String,
         modeIndex: j['modeIndex'] as int,
         values: (j['values'] as Map<String, dynamic>)
             .map((k, v) => MapEntry(k, (v as num).toDouble())),
       );
+
+  /// Заголовок для списка: имя, если задано, иначе режим.
+  String get displayTitle => name.isNotEmpty ? name : modeTitle;
 
   /// Краткая сводка для списка: ключевые размеры.
   String get summary {
