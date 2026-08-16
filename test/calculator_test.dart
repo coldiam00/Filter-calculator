@@ -257,5 +257,48 @@ void main() {
       expect(r.flowMax, isNotNull);
       expect(r.speedStatus, SpeedStatus.none);
     });
+
+    test('N = 0 (гигантский шаг) → НЕДОСТИЖИМО вместо #DIV/0! Excel', () {
+      final r = FilterCalculator.calculate(const CalcInputs(
+        shape: FilterShape.cylinder,
+        mode: CalcMode.byBeta,
+        height: 600,
+        dOut: 100,
+        dIn: 20,
+        beta: 0.05,
+      ));
+      expect(r.errors.any((e) => e.startsWith('НЕДОСТИЖИМО')), isTrue);
+      expect(r.pleatCount, isNull);
+      expect(r.pitchFact, isNull);
+    });
+
+    test('v_макс < v_цел → предупреждение, расчёт не блокируется', () {
+      final r = FilterCalculator.calculate(const CalcInputs(
+        shape: FilterShape.cylinder,
+        mode: CalcMode.byBeta,
+        height: 600,
+        dOut: 400,
+        dIn: 260,
+        beta: 7,
+        flow: 500,
+        vTarget: 1.3,
+        vMax: 1.0,
+      ));
+      expect(r.warnings, isNotEmpty);
+      expect(r.errors, isEmpty);
+      expect(r.area, isNotNull);
+    });
+
+    test('нулевые размеры → ОШИБКА', () {
+      final r = FilterCalculator.calculate(const CalcInputs(
+        shape: FilterShape.cylinder,
+        mode: CalcMode.byBeta,
+        height: 0,
+        dOut: 400,
+        dIn: 260,
+        beta: 7,
+      ));
+      expect(r.errors, contains('ОШИБКА: L ≤ 0'));
+    });
   });
 }
