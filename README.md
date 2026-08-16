@@ -31,6 +31,15 @@
 Файл `app-release.aab` рядом — для загрузки в Google Play Console
 (обычным пользователям не нужен).
 
+## Публикация в магазинах приложений
+
+Сборки подписаны релизным ключом автоматически (CI + GitHub Secrets).
+- **RuStore**: загружается `app-release.apk` из релиза
+- **Google Play**: загружается `app-release.aab` из релиза
+
+Тексты страниц, политика конфиденциальности и пошаговая инструкция
+публикации: [docs/store/](docs/store/publishing-guide.md).
+
 ## Выпуск новой версии (релиз)
 
 Версия — в `pubspec.yaml` (`version: X.Y.Z+BUILD`), история — в `CHANGELOG.md`.

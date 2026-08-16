@@ -41,7 +41,18 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
-      # Универсальный APK (все ABI в одном файле) — для установки с Releases
+      # Релизная подпись из GitHub Secrets (keystore в репо не хранится)
+      - name: Prepare signing key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/upload-keystore.jks
+          printf 'storeFile=app/upload-keystore.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > android/key.properties
+      # Универсальный APK (все ABI в одном файле) — для установки с Releases и RuStore
       - run: flutter build apk --release
       # Android App Bundle — для загрузки в Google Play
       - run: flutter build appbundle --release
