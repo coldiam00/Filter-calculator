@@ -1,0 +1,76 @@
+import 'package:flutter/material.dart';
+
+/// Экран «О калькуляторе» — по одноимённому листу Excel.
+class AboutScreen extends StatelessWidget {
+  const AboutScreen({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Text('КАЛЬКУЛЯТОР КАРТРИДЖНЫХ ФИЛЬТРОВ',
+            style: theme.textTheme.titleLarge),
+        const SizedBox(height: 4),
+        Text('Версия 4.2 · порт Excel «Калькулятор фильтров 4.2»',
+            style: theme.textTheme.bodySmall),
+        const SizedBox(height: 20),
+        _Section(title: 'Режимы расчёта', items: const [
+          ('Цилиндр β', 'Прямой: L, диаметры, β, допуски, расход → площадь, число гофр, скорость, контроль'),
+          ('Цилиндр S', 'Обратный: L, диаметры, целевая площадь, расход → шаг и число гофр, фактическая площадь'),
+          ('Конус β', 'Прямой для конуса (диаметры верх/низ)'),
+          ('Конус S', 'Обратный для конуса'),
+        ]),
+        _Section(title: 'Скорость фильтрации', items: const [
+          ('Норма', 'v ≤ v_цел (зелёный)'),
+          ('Допустимо', 'v между v_цел и v_макс (жёлтый)'),
+          ('Перегруз', 'v > v_макс (красный)'),
+          ('Формула', 'v = Q/(60·A_eff); ориентир для импульсной регенерации 0.8–1.2 м/мин'),
+        ]),
+        _Section(title: 'Допущения модели', items: const [
+          ('Профиль гофры', 'Треугольный: L_pleat = 2·√(H² + (W/2)²)'),
+          ('Цилиндр', 'Шаг W задаётся на внешнем диаметре; контроль W_in — на внутреннем'),
+          ('Конус', 'Расчёт по среднему диаметру D_eff; погрешность < 0.5%'),
+          ('Единицы', 'Размеры — мм, площадь — м², расход — м³/ч, скорость — м/мин'),
+        ]),
+        _Section(title: 'Контроль', items: const [
+          ('Смыкание складок', 'W_in ≥ 2·t + g — предупреждение о смыкании у сердцевины'),
+          ('Округление', 'Число гофр N округляется вниз; W и β пересчитываются в фактические'),
+        ]),
+      ],
+    );
+  }
+}
+
+class _Section extends StatelessWidget {
+  final String title;
+  final List<(String, String)> items;
+
+  const _Section({required this.title, required this.items});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 20),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(title,
+            style: theme.textTheme.titleMedium
+                ?.copyWith(color: theme.colorScheme.primary)),
+        const SizedBox(height: 8),
+        for (final (name, desc) in items)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              SizedBox(
+                  width: 130,
+                  child: Text(name,
+                      style: const TextStyle(fontWeight: FontWeight.w600))),
+              Expanded(child: Text(desc)),
+            ]),
+          ),
+      ]),
+    );
+  }
+}

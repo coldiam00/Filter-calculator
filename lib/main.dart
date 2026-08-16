@@ -1,0 +1,115 @@
+import 'package:flutter/material.dart';
+
+import 'ui/about_screen.dart';
+import 'ui/fields.dart';
+import 'ui/history_screen.dart';
+import 'ui/mode_screen.dart';
+
+void main() {
+  runApp(const FilterCalculatorApp());
+}
+
+class FilterCalculatorApp extends StatelessWidget {
+  const FilterCalculatorApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    const seed = Color(0xFF1565C0); // инженерный синий
+    return MaterialApp(
+      title: 'Калькулятор фильтров',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        useMaterial3: true,
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: seed,
+          brightness: Brightness.light,
+        ),
+        inputDecorationTheme: const InputDecorationTheme(
+          border: OutlineInputBorder(),
+          filled: true,
+        ),
+        cardTheme: const CardThemeData(
+          elevation: 1,
+          margin: EdgeInsets.zero,
+        ),
+      ),
+      home: const HomeScreen(),
+    );
+  }
+}
+
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  int _index = 0;
+
+  /// Значения, подставленные из истории: modeIndex → (ключ → значение).
+  final Map<int, Map<String, double>> _pendingValues = {};
+
+  /// Счётчик для принудительного пересоздания экрана режима.
+  final Map<int, int> _resetCounter = {};
+
+  void _openFromHistory(int modeIndex, Map<String, double> values) {
+    setState(() {
+      _pendingValues[modeIndex] = values;
+      _resetCounter[modeIndex] = (_resetCounter[modeIndex] ?? 0) + 1;
+      _index = modeIndex;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pages = <Widget>[
+      for (var i = 0; i < kModes.length; i++)
+        ModeScreen(
+          key: ValueKey('mode_$i-${_resetCounter[i] ?? 0}'),
+          mode: kModes[i],
+          initialValues: _pendingValues.remove(i),
+        ),
+      HistoryScreen(onOpen: _openFromHistory),
+    ];
+
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(_index < kModes.length
+            ? kModes[_index].title
+            : 'История расчётов'),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.info_outline),
+            tooltip: 'О калькуляторе',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => Scaffold(
+                  appBar: AppBar(title: const Text('О калькуляторе')),
+                  body: const AboutScreen(),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+      body: IndexedStack(index: _index, children: pages),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _index,
+        onDestinationSelected: (i) => setState(() => _index = i),
+        destinations: const [
+          NavigationDestination(
+              icon: Icon(Icons.crop_16_9), label: 'Цилиндр β'),
+          NavigationDestination(
+              icon: Icon(Icons.crop_16_9_outlined), label: 'Цилиндр S'),
+          NavigationDestination(
+              icon: Icon(Icons.change_history), label: 'Конус β'),
+          NavigationDestination(
+              icon: Icon(Icons.change_history_outlined), label: 'Конус S'),
+          NavigationDestination(icon: Icon(Icons.history), label: 'История'),
+        ],
+      ),
+    );
+  }
+}
