@@ -27,6 +27,8 @@ jobs:
     needs: analyze-and-test
     # APK собираем из main (после мержа PR) и по тегам релизов
     if: github.event_name == 'push'
+    permissions:
+      contents: write # создание GitHub Release по тегу
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
