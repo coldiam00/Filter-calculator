@@ -11,10 +11,10 @@ class HistoryScreen extends StatefulWidget {
   const HistoryScreen({super.key, required this.onOpen});
 
   @override
-  State<HistoryScreen> createState() => _HistoryScreenState();
+  State<HistoryScreen> createState() => HistoryScreenState();
 }
 
-class _HistoryScreenState extends State<HistoryScreen> {
+class HistoryScreenState extends State<HistoryScreen> {
   final _store = HistoryStore();
   List<HistoryEntry> _items = [];
   bool _loading = true;
@@ -23,10 +23,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
   @override
   void initState() {
     super.initState();
-    _reload();
+    reload();
   }
 
-  Future<void> _reload() async {
+  /// Публичная перезагрузка — вызывается при открытии вкладки.
+  Future<void> reload() async {
     final items = await _store.load();
     if (mounted) {
       setState(() {
@@ -38,7 +39,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   Future<void> _remove(HistoryEntry e) async {
     await _store.remove(e.id);
-    await _reload();
+    await reload();
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -65,7 +66,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
     );
     if (ok == true) {
       await _store.clear();
-      await _reload();
+      await reload();
     }
   }
 
@@ -106,9 +107,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
               child: Card(
                 child: ListTile(
                   leading: const Icon(Icons.calculate_outlined),
-                  title: Text(e.modeTitle),
+                  title: Text(e.displayTitle),
                   subtitle: Text(
-                      '${e.summary}\n${_dateFmt.format(e.createdAt)}'),
+                      '${e.modeTitle}\n${e.summary} · ${_dateFmt.format(e.createdAt)}'),
                   isThreeLine: true,
                   trailing: IconButton(
                     icon: const Icon(Icons.delete_outline),

@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:intl/intl.dart';
 
 import '../data/history_store.dart';
+import '../data/param_bus.dart';
 import '../engine/calculator.dart';
 import '../share/report.dart';
 import 'fields.dart';
@@ -10,9 +12,15 @@ import 'results_view.dart';
 /// Экран одного режима расчёта: поля ввода + живой результат.
 class ModeScreen extends StatefulWidget {
   final ModeDef mode;
+  final ParamBus bus;
   final Map<String, double>? initialValues;
 
-  const ModeScreen({super.key, required this.mode, this.initialValues});
+  const ModeScreen({
+    super.key,
+    required this.mode,
+    required this.bus,
+    this.initialValues,
+  });
 
   @override
   State<ModeScreen> createState() => _ModeScreenState();
@@ -24,6 +32,9 @@ class _ModeScreenState extends State<ModeScreen>
   final _store = HistoryStore();
   late CalcResult _result;
 
+  /// Флаг: текст контроллера меняется из шины, не писать обратно.
+  bool _applyingFromBus = false;
+
   @override
   bool get wantKeepAlive => true;
 
@@ -31,16 +42,19 @@ class _ModeScreenState extends State<ModeScreen>
   void initState() {
     super.initState();
     for (final f in widget.mode.fields) {
-      final initial = widget.initialValues?[f.key] ?? f.defaultValue;
-      _controllers[f.key] =
-          TextEditingController(text: _toText(initial))
-            ..addListener(_recalc);
+      // Приоритет: значение из истории > общая шина > дефолт режима.
+      final initial =
+          widget.initialValues?[f.key] ?? widget.bus.get(f.key) ?? f.defaultValue;
+      _controllers[f.key] = TextEditingController(text: _toText(initial))
+        ..addListener(() => _onFieldChanged(f.key));
     }
+    widget.bus.addListener(_onBusChanged);
     _recalc();
   }
 
   @override
   void dispose() {
+    widget.bus.removeListener(_onBusChanged);
     for (final c in _controllers.values) {
       c.dispose();
     }
@@ -49,6 +63,34 @@ class _ModeScreenState extends State<ModeScreen>
 
   static String _toText(double v) =>
       v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toString();
+
+  void _onFieldChanged(String key) {
+    if (_applyingFromBus) return;
+    final v =
+        double.tryParse(_controllers[key]!.text.replaceAll(',', '.'));
+    if (v != null) widget.bus.update(key, v, this);
+    _recalc();
+  }
+
+  /// Подхват значений, изменённых в других вкладках или из истории.
+  void _onBusChanged() {
+    if (widget.bus.lastSource == this) return;
+    _applyingFromBus = true;
+    try {
+      for (final f in widget.mode.fields) {
+        final v = widget.bus.get(f.key);
+        if (v == null) continue;
+        final c = _controllers[f.key]!;
+        final current = double.tryParse(c.text.replaceAll(',', '.'));
+        if (current != v) {
+          c.text = _toText(v);
+        }
+      }
+    } finally {
+      _applyingFromBus = false;
+    }
+    _recalc();
+  }
 
   Map<String, double> get _values {
     final map = <String, double>{};
@@ -66,9 +108,18 @@ class _ModeScreenState extends State<ModeScreen>
   }
 
   Future<void> _save() async {
+    final suggested =
+        '${widget.mode.shortTitle} · ${DateFormat('dd.MM.yy HH:mm').format(DateTime.now())}';
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => _SaveDialog(suggested: suggested),
+    );
+    if (name == null) return; // отмена
+
     await _store.add(HistoryEntry(
       id: DateTime.now().millisecondsSinceEpoch.toString(),
       createdAt: DateTime.now(),
+      name: name.trim(),
       modeTitle: widget.mode.title,
       modeIndex: kModes.indexOf(widget.mode),
       values: _values,
@@ -83,8 +134,8 @@ class _ModeScreenState extends State<ModeScreen>
   }
 
   Future<void> _share() async {
-    final report = ReportBuilder(
-        mode: widget.mode, values: _values, result: _result);
+    final report =
+        ReportBuilder(mode: widget.mode, values: _values, result: _result);
     final choice = await showModalBottomSheet<String>(
       context: context,
       builder: (ctx) => SafeArea(
@@ -121,10 +172,11 @@ class _ModeScreenState extends State<ModeScreen>
                 Text('Входные данные',
                     style: Theme.of(context).textTheme.titleMedium),
                 const SizedBox(height: 8),
-                for (final f in widget.mode.fields) _InputField(
-                  field: f,
-                  controller: _controllers[f.key]!,
-                ),
+                for (final f in widget.mode.fields)
+                  _InputField(
+                    field: f,
+                    controller: _controllers[f.key]!,
+                  ),
               ],
             ),
           ),
@@ -153,6 +205,59 @@ class _ModeScreenState extends State<ModeScreen>
             ),
           ),
         ]),
+      ],
+    );
+  }
+}
+
+/// Диалог ввода имени сохраняемого расчёта.
+class _SaveDialog extends StatefulWidget {
+  final String suggested;
+
+  const _SaveDialog({required this.suggested});
+
+  @override
+  State<_SaveDialog> createState() => _SaveDialogState();
+}
+
+class _SaveDialogState extends State<_SaveDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.suggested);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Сохранить расчёт'),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        decoration: const InputDecoration(
+          labelText: 'Имя',
+          hintText: 'Например: Объект «Цех №3» или ФВ-450',
+          helperText: 'По имени расчёт будет виден в истории',
+        ),
+        onSubmitted: (v) => Navigator.pop(context, v),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Отмена'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _controller.text),
+          child: const Text('Сохранить'),
+        ),
       ],
     );
   }

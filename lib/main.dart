@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'data/param_bus.dart';
 import 'ui/about_screen.dart';
 import 'ui/fields.dart';
 import 'ui/history_screen.dart';
@@ -48,6 +49,13 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int _index = 0;
 
+  /// Общая шина параметров между вкладками (#15).
+  final ParamBus _bus = ParamBus();
+
+  /// Ключ истории — для перезагрузки при открытии вкладки (#13).
+  final GlobalKey<HistoryScreenState> _historyKey =
+      GlobalKey<HistoryScreenState>();
+
   /// Значения, подставленные из истории: modeIndex → (ключ → значение).
   final Map<int, Map<String, double>> _pendingValues = {};
 
@@ -55,11 +63,21 @@ class _HomeScreenState extends State<HomeScreen> {
   final Map<int, int> _resetCounter = {};
 
   void _openFromHistory(int modeIndex, Map<String, double> values) {
+    // Значения уходят в шину — их подхватят все вкладки с такими же полями.
+    _bus.updateAll(values, this);
     setState(() {
       _pendingValues[modeIndex] = values;
       _resetCounter[modeIndex] = (_resetCounter[modeIndex] ?? 0) + 1;
       _index = modeIndex;
     });
+  }
+
+  void _onTabSelected(int i) {
+    setState(() => _index = i);
+    if (i == kModes.length) {
+      // Вкладка «История»: перечитать список (#13).
+      _historyKey.currentState?.reload();
+    }
   }
 
   @override
@@ -69,16 +87,16 @@ class _HomeScreenState extends State<HomeScreen> {
         ModeScreen(
           key: ValueKey('mode_$i-${_resetCounter[i] ?? 0}'),
           mode: kModes[i],
+          bus: _bus,
           initialValues: _pendingValues.remove(i),
         ),
-      HistoryScreen(onOpen: _openFromHistory),
+      HistoryScreen(key: _historyKey, onOpen: _openFromHistory),
     ];
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(_index < kModes.length
-            ? kModes[_index].title
-            : 'История расчётов'),
+        title: Text(
+            _index < kModes.length ? kModes[_index].title : 'История расчётов'),
         actions: [
           IconButton(
             icon: const Icon(Icons.info_outline),
@@ -97,7 +115,7 @@ class _HomeScreenState extends State<HomeScreen> {
       body: IndexedStack(index: _index, children: pages),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
-        onDestinationSelected: (i) => setState(() => _index = i),
+        onDestinationSelected: _onTabSelected,
         destinations: const [
           NavigationDestination(
               icon: Icon(Icons.crop_16_9), label: 'Цилиндр β'),
