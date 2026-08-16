@@ -159,6 +159,9 @@ class CalcResult {
   /// Текстовые ошибки («ОШИБКА: …», «НЕДОСТИЖИМО: …»).
   final List<String> errors;
 
+  /// Предупреждения (не блокируют расчёт, но требуют внимания).
+  final List<String> warnings;
+
   const CalcResult({
     this.pleatHeight,
     this.workingLength,
@@ -181,6 +184,7 @@ class CalcResult {
     this.speedStatus = SpeedStatus.none,
     this.pleatStatus = PleatStatus.unknown,
     this.errors = const [],
+    this.warnings = const [],
   });
 }
 
@@ -189,6 +193,27 @@ class FilterCalculator {
   /// Основная точка входа: расчёт по входным параметрам.
   static CalcResult calculate(CalcInputs i) {
     final errors = <String>[];
+    final warnings = <String>[];
+
+    // --- Базовая валидация размеров (в Excel отсутствует) ---
+    if (i.height <= 0) {
+      errors.add('ОШИБКА: L ≤ 0');
+    }
+    if (i.shape == FilterShape.cylinder) {
+      if (i.dOut! <= 0 || i.dIn! <= 0) {
+        errors.add('ОШИБКА: диаметры должны быть > 0');
+      }
+    } else {
+      if (i.dOutTop! <= 0 || i.dOutBottom! <= 0 || i.dInBottom! <= 0) {
+        errors.add('ОШИБКА: диаметры должны быть > 0');
+      }
+    }
+    if (i.vMax < i.vTarget) {
+      warnings.add('v_макс < v_цел: предельная скорость должна быть ≥ целевой');
+    }
+    if (errors.isNotEmpty) {
+      return CalcResult(errors: errors, warnings: warnings);
+    }
 
     // --- Геометрия: H, рабочая длина, расчётный диаметр ---
     double? pleatHeight;
@@ -259,9 +284,16 @@ class FilterCalculator {
     double? pitchFact;
     double? betaFact;
     if (pitchCalc != null) {
-      pleatCount = (math.pi * dCalc / pitchCalc).floor();
-      pitchFact = math.pi * dCalc / pleatCount;
-      betaFact = pleatHeight! / pitchFact;
+      final n = (math.pi * dCalc / pitchCalc).floor();
+      if (n < 1) {
+        // В Excel этот случай падает в #DIV/0! — здесь понятное сообщение.
+        errors.add(
+            'НЕДОСТИЖИМО: меньше одной гофры на окружности — увеличьте β/площадь или диаметр');
+      } else {
+        pleatCount = n;
+        pitchFact = math.pi * dCalc / pleatCount;
+        betaFact = pleatHeight! / pitchFact;
+      }
     }
 
     // --- Длины и площадь ---
@@ -339,6 +371,7 @@ class FilterCalculator {
       speedStatus: speedStatus,
       pleatStatus: pleatStatus,
       errors: errors,
+      warnings: warnings,
     );
   }
 }

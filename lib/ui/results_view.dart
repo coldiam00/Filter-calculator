@@ -63,6 +63,14 @@ class ResultsView extends StatelessWidget {
                   padding: const EdgeInsets.only(top: 4),
                   child: Text(e, style: const TextStyle(color: _red)),
                 ),
+              if (r.warnings.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                for (final w in r.warnings)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text('⚠ $w', style: const TextStyle(color: _amber)),
+                  ),
+              ],
             ],
           ),
         ),
@@ -151,6 +159,27 @@ class ResultsView extends StatelessWidget {
                             : Icons.warning_amber,
                         text: 'Гофрировка: $pleatText'),
                 ]),
+              ),
+            if (r.warnings.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final w in r.warnings)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Row(children: [
+                          const Icon(Icons.warning_amber,
+                              size: 16, color: _amber),
+                          const SizedBox(width: 6),
+                          Expanded(
+                              child: Text(w,
+                                  style: const TextStyle(color: _amber))),
+                        ]),
+                      ),
+                  ],
+                ),
               ),
             for (final row in rows) _ResultRow(row: row),
           ],
