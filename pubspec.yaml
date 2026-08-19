@@ -26,3 +26,4 @@ flutter:
     - assets/fonts/
     - assets/materials_factory.json
     - assets/dust_factory.json
+    - assets/sizes_factory.json
