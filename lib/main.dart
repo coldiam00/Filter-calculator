@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 
 import 'data/catalog_store.dart';
+import 'data/dust.dart';
+import 'data/dust_catalog.dart';
 import 'data/material.dart';
 import 'data/material_catalog.dart';
 import 'data/param_bus.dart';
 import 'ui/about_screen.dart';
+import 'ui/dust_screen.dart';
 import 'ui/fields.dart';
 import 'ui/history_screen.dart';
 import 'ui/materials_screen.dart';
@@ -59,10 +62,14 @@ class _HomeScreenState extends State<HomeScreen> {
   /// Справочник материалов (#22): двухслойное хранилище.
   final CatalogStore<FilterMaterial> _materials = createMaterialCatalog();
 
+  /// Справочник пыли (#23): то же двухслойное хранилище.
+  final CatalogStore<DustType> _dust = createDustCatalog();
+
   @override
   void initState() {
     super.initState();
     _materials.load();
+    _dust.load();
   }
 
   /// Ключ истории — для перезагрузки при открытии вкладки (#13).
@@ -117,6 +124,15 @@ class _HomeScreenState extends State<HomeScreen> {
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute<void>(
                 builder: (_) => MaterialsScreen(catalog: _materials),
+              ),
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.blur_on),
+            tooltip: 'Справочник пыли',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => DustScreen(catalog: _dust),
               ),
             ),
           ),
