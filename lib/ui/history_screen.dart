@@ -3,10 +3,12 @@ import 'package:intl/intl.dart';
 
 import '../data/history_store.dart';
 
-/// Экран истории сохранённых расчётов.
+/// Экран истории сохранённых расчётов (#29: поиск по имени,
+/// «создать на основе» с условиями, бейдж мигрированных записей 1.x).
 class HistoryScreen extends StatefulWidget {
-  /// Открытие записи: переключает на вкладку режима с её значениями.
-  final void Function(int modeIndex, Map<String, double> values) onOpen;
+  /// «Создать на основе»: открывает расчёт с предзаполненными
+  /// значениями записи, включая условия (#29).
+  final void Function(HistoryEntry entry) onOpen;
 
   const HistoryScreen({super.key, required this.onOpen});
 
@@ -18,6 +20,7 @@ class HistoryScreenState extends State<HistoryScreen> {
   final _store = HistoryStore();
   List<HistoryEntry> _items = [];
   bool _loading = true;
+  String _search = '';
   static final _dateFmt = DateFormat('dd.MM.yyyy HH:mm');
 
   @override
@@ -35,6 +38,17 @@ class HistoryScreenState extends State<HistoryScreen> {
         _loading = false;
       });
     }
+  }
+
+  /// Поиск по имени (и названию режима) — регистронезависимо (#29).
+  List<HistoryEntry> get _visible {
+    final q = _search.trim().toLowerCase();
+    if (q.isEmpty) return _items;
+    return _items
+        .where((e) =>
+            e.name.toLowerCase().contains(q) ||
+            e.modeTitle.toLowerCase().contains(q))
+        .toList();
   }
 
   Future<void> _remove(HistoryEntry e) async {
@@ -87,40 +101,82 @@ class HistoryScreenState extends State<HistoryScreen> {
         ]),
       );
     }
+    final items = _visible;
     return Column(children: [
-      Expanded(
-        child: ListView.builder(
-          padding: const EdgeInsets.all(12),
-          itemCount: _items.length,
-          itemBuilder: (ctx, i) {
-            final e = _items[i];
-            return Dismissible(
-              key: ValueKey(e.id),
-              direction: DismissDirection.endToStart,
-              background: Container(
-                alignment: Alignment.centerRight,
-                padding: const EdgeInsets.only(right: 16),
-                color: Colors.red.shade100,
-                child: const Icon(Icons.delete_outline, color: Colors.red),
-              ),
-              onDismissed: (_) => _remove(e),
-              child: Card(
-                child: ListTile(
-                  leading: const Icon(Icons.calculate_outlined),
-                  title: Text(e.displayTitle),
-                  subtitle: Text(
-                      '${e.modeTitle}\n${e.summary} · ${_dateFmt.format(e.createdAt)}'),
-                  isThreeLine: true,
-                  trailing: IconButton(
-                    icon: const Icon(Icons.delete_outline),
-                    onPressed: () => _remove(e),
-                  ),
-                  onTap: () => widget.onOpen(e.modeIndex, e.values),
-                ),
-              ),
-            );
-          },
+      Padding(
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+        child: TextField(
+          decoration: const InputDecoration(
+            prefixIcon: Icon(Icons.search),
+            hintText: 'Поиск по имени',
+            isDense: true,
+          ),
+          onChanged: (v) => setState(() => _search = v),
         ),
+      ),
+      Expanded(
+        child: items.isEmpty
+            ? const Center(child: Text('Ничего не найдено'))
+            : ListView.builder(
+                padding: const EdgeInsets.all(12),
+                itemCount: items.length,
+                itemBuilder: (ctx, i) {
+                  final e = items[i];
+                  return Dismissible(
+                    key: ValueKey(e.id),
+                    direction: DismissDirection.endToStart,
+                    background: Container(
+                      alignment: Alignment.centerRight,
+                      padding: const EdgeInsets.only(right: 16),
+                      color: Colors.red.shade100,
+                      child:
+                          const Icon(Icons.delete_outline, color: Colors.red),
+                    ),
+                    onDismissed: (_) => _remove(e),
+                    child: Card(
+                      child: ListTile(
+                        leading: const Icon(Icons.calculate_outlined),
+                        title: Row(children: [
+                          Expanded(child: Text(e.displayTitle)),
+                          if (e.legacy)
+                            Tooltip(
+                              message: 'Запись мигрирована из версии 1.x: '
+                                  'материал М704, импульсный режим, ΔP₀ 150, C 135',
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: Theme.of(ctx)
+                                      .colorScheme
+                                      .surfaceContainerHighest,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text('расчёт версии 1.x',
+                                    style:
+                                        Theme.of(ctx).textTheme.labelSmall),
+                              ),
+                            ),
+                        ]),
+                        subtitle: Text(
+                            '${e.modeTitle}\n${e.summary} · ${_dateFmt.format(e.createdAt)}'),
+                        isThreeLine: true,
+                        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                          IconButton(
+                            icon: const Icon(Icons.open_in_new),
+                            tooltip: 'Создать на основе',
+                            onPressed: () => widget.onOpen(e),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.delete_outline),
+                            onPressed: () => _remove(e),
+                          ),
+                        ]),
+                        onTap: () => widget.onOpen(e),
+                      ),
+                    ),
+                  );
+                },
+              ),
       ),
       SafeArea(
         child: Padding(

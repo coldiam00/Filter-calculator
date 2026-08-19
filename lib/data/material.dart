@@ -228,7 +228,6 @@ class MaterialSnapshot {
         'chemResistant': chemResistant,
         'hMax': hMax,
       };
-
   @override
   bool operator ==(Object other) =>
       other is MaterialSnapshot &&
@@ -244,6 +243,19 @@ class MaterialSnapshot {
   int get hashCode =>
       Object.hash(name, density, t, perm, tMax, chemResistant, hMax);
 }
+
+/// Заводской снимок М704 — запись «М704» из assets/materials_factory.json
+/// (Excel 4.11). Используется миграцией истории 1.1.0 (#29): старые
+/// записи без материала считаются рассчитанными по М704.
+const kFactoryM704Snapshot = MaterialSnapshot(
+  name: 'М704',
+  density: 180,
+  t: 0.46,
+  perm: 215,
+  tMax: 80,
+  chemResistant: false,
+  hMax: 70,
+);
 
 /// Результат валидации материала: жёсткие ошибки блокируют сохранение,
 /// мягкие предупреждения — жёлтая подсказка.

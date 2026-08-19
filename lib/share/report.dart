@@ -8,6 +8,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 
+import '../data/material.dart';
 import '../engine/calculator.dart';
 import '../ui/fields.dart';
 
@@ -17,10 +18,29 @@ class ReportBuilder {
   final Map<String, double> values;
   final CalcResult result;
 
+  /// Условия расчёта (#29): материал, пыль/режим, ΔP₀, температура, среда,
+  /// типоразмер и использованная константа C.
+  final MaterialSnapshot? material;
+  final String? dustTypeName;
+  final WorkMode? workMode;
+  final double? dpAllowed;
+  final double? gasTemperature;
+  final bool aggressive;
+  final String? sizeName;
+  final double? constructionC;
+
   const ReportBuilder({
     required this.mode,
     required this.values,
     required this.result,
+    this.material,
+    this.dustTypeName,
+    this.workMode,
+    this.dpAllowed,
+    this.gasTemperature,
+    this.aggressive = false,
+    this.sizeName,
+    this.constructionC,
   });
 
   static final _dateFmt = DateFormat('dd.MM.yyyy HH:mm');
@@ -28,7 +48,7 @@ class ReportBuilder {
   /// Текстовая сводка (для share / буфера обмена).
   String buildText() {
     final b = StringBuffer()
-      ..writeln('КАЛЬКУЛЯТОР КАРТРИДЖНЫХ ФИЛЬТРОВ v4.2')
+      ..writeln('КАЛЬКУЛЯТОР КАРТРИДЖНЫХ ФИЛЬТРОВ v4.11')
       ..writeln(mode.title)
       ..writeln(_dateFmt.format(DateTime.now()))
       ..writeln()
@@ -36,6 +56,9 @@ class ReportBuilder {
     for (final f in mode.fields) {
       final v = values[f.key] ?? f.defaultValue;
       b.writeln('  ${f.label}: ${_num(v)} ${f.unit}');
+    }
+    for (final row in _conditionRows()) {
+      b.writeln('  ${row.$1}: ${row.$2}');
     }
     b.writeln();
     if (result.errors.isNotEmpty) {
@@ -97,6 +120,7 @@ class ReportBuilder {
                     f.label,
                     '${_num(values[f.key] ?? f.defaultValue)} ${f.unit}'
                   ],
+                for (final row in _conditionRows()) [row.$1, row.$2],
               ],
             ),
             pw.SizedBox(height: 16),
@@ -241,6 +265,43 @@ class ReportBuilder {
     ]);
   }
 
+  /// Условия расчёта (#29): материал, пыль/режим, типоразмер,
+  /// температура/среда, допуск ΔP₀ и использованная константа C.
+  List<(String, String)> _conditionRows() {
+    final rows = <(String, String)>[];
+    final m = material;
+    if (m != null) {
+      rows.add((
+        'Материал',
+        '${m.name} (t ${_num(m.t)} мм, P ${_num(m.perm, 0)} л/(м²·с), '
+        't_max ${m.tMax == null ? "—" : "${_num(m.tMax!, 0)} °C"}, '
+        'химстойкость: ${m.chemResistant == true ? "да" : "нет"})'
+      ));
+    }
+    rows.add((
+      'Пыль / режим работы',
+      '${dustTypeName ?? "Ручной ввод"} · '
+      '${workMode == WorkMode.static_ ? "Статический" : "Импульсная продувка"}'
+    ));
+    if (sizeName != null) rows.add(('Типоразмер', sizeName!));
+    rows.add((
+      'Температура газа',
+      gasTemperature == null ? '—' : '${_num(gasTemperature!, 0)} °C'
+    ));
+    rows.add(('Среда', aggressive ? 'агрессивная' : 'обычная'));
+    rows.add(('Допустимое ΔP₀', '${_num(dpAllowed ?? 150, 0)} Па'));
+    rows.add(('Константа C', '${_num(constructionC ?? 135, 1)} Па/(м/мин)'));
+    return rows;
+  }
+
+  /// Текст статуса контроля для отчёта (#29).
+  static String controlStatusText(CheckStatus s) => switch (s) {
+        CheckStatus.ok => 'ОК',
+        CheckStatus.warning => 'ВНИМАНИЕ',
+        CheckStatus.notApplicable => 'НЕ ПРИМЕНИМО',
+        CheckStatus.unknown => '—',
+      };
+
   List<(String, String)> _resultRows() {
     final r = result;
     String velocityStatus() => switch (r.velocityStatus) {
@@ -255,6 +316,7 @@ class ReportBuilder {
         };
 
     String f(double? v, [int d = 2]) => v == null ? '—' : _num(v, d);
+    final c = _num(constructionC ?? 135, 1);
 
     return [
       ('Высота гофры (H)', '${f(r.pleatHeight)} мм'),
@@ -295,6 +357,19 @@ class ReportBuilder {
         '${f(r.pitchInner)} мм ${pleatStatus()}'.trim()
       ),
       ('Мин. допустимый W_in', '${f(r.pitchInnerMin)} мм'),
+      // Трёхстрочная расшифровка ΔP₀ (#29): полотно + конструкция
+      // (с использованным C) = итого против допуска.
+      ('ΔP₀ полотна', '${f(r.pressureDropMedia, 1)} Па'),
+      ('ΔP₀ конструкции (C=$c)', '${f(r.pressureDropConstruction, 1)} Па'),
+      ('ΔP₀ картриджа — итого', '${f(r.pressureDropTotal, 1)} Па'),
+      ('Допуск ΔP₀', '${_num(dpAllowed ?? 150, 0)} Па'),
+      ('Масса полотна', '${f(r.mediaMass, 3)} кг'),
+      ('Контроль скорости', controlStatusText(r.velocityStatus)),
+      ('Контроль гофрировки', pleatStatus().isEmpty ? '—' : pleatStatus()),
+      ('Контроль сопротивления', controlStatusText(r.pressureStatus)),
+      ('Контроль температуры', controlStatusText(r.temperatureStatus)),
+      ('Контроль химстойкости', controlStatusText(r.chemStatus)),
+      ('Контроль высоты гофры', controlStatusText(r.hMaxStatus)),
     ];
   }
 
