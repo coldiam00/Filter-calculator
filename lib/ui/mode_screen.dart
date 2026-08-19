@@ -15,11 +15,16 @@ class ModeScreen extends StatefulWidget {
   final ParamBus bus;
   final Map<String, double>? initialValues;
 
+  /// Константа конструкции C из настроек (#26) — геттер, чтобы
+  /// перерасчёт брал актуальное значение. null → умолчание ядра.
+  final double Function()? constructionC;
+
   const ModeScreen({
     super.key,
     required this.mode,
     required this.bus,
     this.initialValues,
+    this.constructionC,
   });
 
   @override
@@ -103,7 +108,8 @@ class _ModeScreenState extends State<ModeScreen>
 
   void _recalc() {
     setState(() {
-      _result = FilterCalculator.calculate(widget.mode.buildInputs(_values));
+      _result = FilterCalculator.calculate(widget.mode
+          .buildInputs(_values, constructionC: widget.constructionC?.call()));
     });
   }
 
