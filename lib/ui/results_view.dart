@@ -1,4 +1,7 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../engine/calculator.dart';
 
@@ -8,6 +11,67 @@ String fmt(double? v, [int digits = 2]) {
   return v.toStringAsFixed(digits);
 }
 
+/// Ключ shared_preferences для состояния детализации (#25).
+const kResultsDetailsExpandedKey = 'results_details_expanded';
+
+/// Одна крупная цифра герой-блока (#25).
+class HeroMetric {
+  final String label;
+  final String value;
+  final String unit;
+
+  const HeroMetric(this.label, this.value, this.unit);
+}
+
+/// Состав герой-блока по режиму (#25):
+/// прямой — A / v / N; обратный — A_факт / v / отклонение от цели.
+List<HeroMetric> heroMetrics(CalcResult r, {required bool isByArea}) {
+  final v = HeroMetric('v', fmt(r.filtrationSpeed), 'м/мин');
+  if (isByArea) {
+    return [
+      HeroMetric('A_факт', fmt(r.area, 3), 'м²'),
+      v,
+      HeroMetric(
+          'Отклонение от цели',
+          r.areaDeviation == null
+              ? '—'
+              : (r.areaDeviation! * 100).toStringAsFixed(2),
+          '%'),
+    ];
+  }
+  return [
+    HeroMetric('A', fmt(r.area, 3), 'м²'),
+    v,
+    HeroMetric('N', r.pleatCount?.toString() ?? '—', 'шт'),
+  ];
+}
+
+/// Диапазон шкалы скорости (#25): 0 … max(v_доп × 1.5, v × 1.1).
+double speedScaleMax(double v, double vAllowed) =>
+    math.max(vAllowed * 1.5, v * 1.1);
+
+/// Тяжесть статуса чипа (#25): красный при любом notApplicable,
+/// жёлтый при warning, иначе зелёный.
+enum ChipSeverity { ok, warning, notApplicable }
+
+/// Агрегация статусов контролей в тяжесть чипа.
+ChipSeverity chipSeverity(Iterable<CheckStatus> statuses) {
+  var result = ChipSeverity.ok;
+  for (final s in statuses) {
+    if (s == CheckStatus.notApplicable) return ChipSeverity.notApplicable;
+    if (s == CheckStatus.warning) result = ChipSeverity.warning;
+  }
+  return result;
+}
+
+/// Тяжесть чипа «Гофрировка» (у гофрировки нет notApplicable).
+ChipSeverity pleatSeverity(PleatStatus s) =>
+    s == PleatStatus.warning ? ChipSeverity.warning : ChipSeverity.ok;
+
+/// Тяжесть чипа «Применимость»: температура + химстойкость + H_max.
+ChipSeverity applicabilitySeverity(CalcResult r) =>
+    chipSeverity([r.temperatureStatus, r.chemStatus, r.hMaxStatus]);
+
 class _Row {
   final String label;
   final String value;
@@ -15,30 +79,69 @@ class _Row {
   final Color? valueColor;
   final String? note;
 
-  const _Row(this.label, this.value, this.unit,
-      {this.valueColor, this.note});
+  const _Row(this.label, this.value, this.unit, {this.valueColor, this.note});
 }
 
-/// Карточка результатов расчёта с цветовой индикацией статусов.
-class ResultsView extends StatelessWidget {
+/// Карточка результатов 2.0 (#25): герой-блок, шкала скорости,
+/// разбивка ΔP₀, чипы статусов, сворачиваемая детализация.
+class ResultsView extends StatefulWidget {
   final CalcResult result;
   final bool isCone;
   final bool isByArea;
+
+  /// Статический режим (#28): на шкале подпись «скорость не
+  /// лимитируется, ограничение по ΔP₀».
+  final bool isStatic;
+
+  /// Допустимое ΔP₀ из ввода — для строки «допустимо X Па».
+  final double? dpAllowed;
 
   const ResultsView({
     super.key,
     required this.result,
     required this.isCone,
     required this.isByArea,
+    this.isStatic = false,
+    this.dpAllowed,
   });
 
+  @override
+  State<ResultsView> createState() => _ResultsViewState();
+}
+
+class _ResultsViewState extends State<ResultsView> {
   static const _green = Color(0xFF2E7D32);
   static const _amber = Color(0xFFF9A825);
   static const _red = Color(0xFFC62828);
 
+  bool _detailsExpanded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((prefs) {
+      final saved = prefs.getBool(kResultsDetailsExpandedKey);
+      if (saved != null && mounted) {
+        setState(() => _detailsExpanded = saved);
+      }
+    });
+  }
+
+  void _onDetailsChanged(bool expanded) {
+    setState(() => _detailsExpanded = expanded);
+    SharedPreferences.getInstance()
+        .then((prefs) => prefs.setBool(kResultsDetailsExpandedKey, expanded));
+  }
+
+  Color _severityColor(ChipSeverity s) => switch (s) {
+        ChipSeverity.ok => _green,
+        ChipSeverity.warning => _amber,
+        ChipSeverity.notApplicable => _red,
+      };
+
   @override
   Widget build(BuildContext context) {
-    final r = result;
+    final r = widget.result;
 
     if (r.errors.isNotEmpty) {
       return Card(
@@ -77,59 +180,6 @@ class ResultsView extends StatelessWidget {
       );
     }
 
-    final (speedColor, speedText) = switch (r.velocityStatus) {
-      CheckStatus.ok => (_green, 'Норма'),
-      CheckStatus.notApplicable => (_red, 'Перегруз'),
-      _ => (null, null),
-    };
-    final (pleatColor, pleatText) = switch (r.pleatStatus) {
-      PleatStatus.ok => (_green, 'ОК'),
-      PleatStatus.warning => (_red, 'Складки сомкнуты у сердцевины'),
-      PleatStatus.unknown => (null, null),
-    };
-
-    final rows = <_Row>[
-      _Row('Высота гофры (H)', fmt(r.pleatHeight), 'мм'),
-      if (isCone) ...[
-        _Row('Образующая конуса (l)', fmt(r.coneSlant), 'мм'),
-        _Row('Средний диаметр (D_eff)', fmt(r.dEff), 'мм'),
-        _Row('Рабочая образующая (l_раб)', fmt(r.workingLength), 'мм'),
-      ] else
-        _Row('Рабочая высота полотна (L_раб)', fmt(r.workingLength), 'мм'),
-      _Row('Шаг гофры расчётный (W)', fmt(r.pitchCalc), 'мм'),
-      _Row('Число гофр (N)', r.pleatCount?.toString() ?? '—', 'шт',
-          note: 'Округлено вниз до целого'),
-      _Row('Шаг гофры фактический (W_факт)', fmt(r.pitchFact), 'мм'),
-      _Row('β фактический', fmt(r.betaFact), '—'),
-      _Row('Длина одной гофры (L_pleat)', fmt(r.pleatLength), 'мм'),
-      _Row('Общая длина гофры (L_total)', fmt(r.totalLength, 3), 'м'),
-      _Row(isByArea ? 'Площадь фактическая (A_факт)' : 'Площадь фильтрации (A)',
-          fmt(r.area, 3), 'м²'),
-      if (isByArea)
-        _Row(
-            'Отклонение от цели',
-            r.areaDeviation == null
-                ? '—'
-                : (r.areaDeviation! * 100).toStringAsFixed(2),
-            '%',
-            note: 'Всегда ≤ 0 из-за округления N вниз'),
-      _Row('Эффективная площадь (A_eff)', fmt(r.areaEff, 3), 'м²'),
-      _Row('Скорость фильтрации (v)', fmt(r.filtrationSpeed), 'м/мин',
-          valueColor: speedColor,
-          note: speedText == null ? null : 'Статус: $speedText'),
-      _Row('Требуемая площадь (A_треб)', fmt(r.areaRequired, 3), 'м²',
-          note: 'Для подбора переносите в обратный режим'),
-      _Row('Допустимый расход (Q_max)', fmt(r.flowMax, 1), 'м³/ч',
-          note: 'Сколько картридж потянет без перегруза'),
-      _Row(
-          'Шаг у сердцевины (W_in)',
-          fmt(r.pitchInner),
-          'мм',
-          valueColor: pleatColor,
-          note: pleatText),
-      _Row('Мин. допустимый W_in (2t+g)', fmt(r.pitchInnerMin), 'мм'),
-    ];
-
     return Card(
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
@@ -141,27 +191,25 @@ class ResultsView extends StatelessWidget {
               child: Text('Результат',
                   style: Theme.of(context).textTheme.titleMedium),
             ),
-            if (speedText != null || pleatText != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: Wrap(spacing: 8, runSpacing: 8, children: [
-                  if (speedText != null)
-                    _StatusChip(
-                        color: speedColor!,
-                        icon: Icons.speed,
-                        text: 'Скорость: $speedText'),
-                  if (pleatText != null)
-                    _StatusChip(
-                        color: pleatColor!,
-                        icon: pleatColor == _green
-                            ? Icons.check_circle_outline
-                            : Icons.warning_amber,
-                        text: 'Гофрировка: $pleatText'),
-                ]),
-              ),
+            _heroBlock(r),
+            const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: _speedBlock(r),
+            ),
+            const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: _pressureBlock(r),
+            ),
+            const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: _chips(r),
+            ),
             if (r.warnings.isNotEmpty)
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -180,11 +228,292 @@ class ResultsView extends StatelessWidget {
                   ],
                 ),
               ),
-            for (final row in rows) _ResultRow(row: row),
+            _details(r),
           ],
         ),
       ),
     );
+  }
+
+  // --- Герой-блок: три крупные цифры (#25) ---
+
+  Widget _heroBlock(CalcResult r) {
+    final metrics = heroMetrics(r, isByArea: widget.isByArea);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final m in metrics)
+            Expanded(
+              child: Column(children: [
+                Text.rich(
+                  TextSpan(children: [
+                    TextSpan(
+                      text: m.value,
+                      style: const TextStyle(
+                          fontSize: 30, fontWeight: FontWeight.w700),
+                    ),
+                    TextSpan(
+                      text: ' ${m.unit}',
+                      style: const TextStyle(fontSize: 14),
+                    ),
+                  ]),
+                  textAlign: TextAlign.center,
+                ),
+                Text(m.label,
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodySmall),
+              ]),
+            ),
+        ],
+      ),
+    );
+  }
+
+  // --- Шкала скорости (#25) ---
+
+  Widget _speedBlock(CalcResult r) {
+    final v = r.filtrationSpeed;
+    final vAllowed = r.velocityAllowed;
+    final (severity, statusText) = switch (r.velocityStatus) {
+      CheckStatus.ok => (ChipSeverity.ok, 'норма'),
+      CheckStatus.warning => (ChipSeverity.warning, 'внимание'),
+      CheckStatus.notApplicable => (ChipSeverity.notApplicable, 'перегруз'),
+      CheckStatus.unknown => (ChipSeverity.ok, '—'),
+    };
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Text('Скорость фильтрации',
+            style: Theme.of(context).textTheme.labelLarge),
+        const Spacer(),
+        // Статус дублируется текстом, не только цветом.
+        Text('Скорость: $statusText',
+            style: TextStyle(
+                color: _severityColor(severity),
+                fontWeight: FontWeight.w600)),
+      ]),
+      const SizedBox(height: 4),
+      if (v != null && vAllowed != null) ...[
+        _SpeedScale(v: v, vAllowed: vAllowed, severityColor: _severityColor(severity)),
+        const SizedBox(height: 2),
+        Text(
+          widget.isStatic
+              ? 'Статический режим: скорость не лимитируется, ограничение по ΔP₀'
+              : 'допустимая v_доп = ${fmt(vAllowed)} м/мин',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ] else
+        Text('v = ${fmt(v)} м/мин · v_доп = ${fmt(vAllowed)} м/мин',
+            style: Theme.of(context).textTheme.bodySmall),
+    ]);
+  }
+
+  // --- Разбивка сопротивления (#25): все три числа + допуск ---
+
+  Widget _pressureBlock(CalcResult r) {
+    final severity = chipSeverity([r.pressureStatus]);
+    final statusText = switch (r.pressureStatus) {
+      CheckStatus.ok => 'в допуске',
+      CheckStatus.warning => 'внимание',
+      CheckStatus.notApplicable => 'выше допуска',
+      CheckStatus.unknown => '—',
+    };
+    String row(String label, double? v) =>
+        '$label: ${fmt(v, 1)} Па';
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('Сопротивление чистого картриджа',
+          style: Theme.of(context).textTheme.labelLarge),
+      const SizedBox(height: 4),
+      Text(row('ΔP₀ полотна', r.pressureDropMedia)),
+      Text(row('ΔP₀ конструкции', r.pressureDropConstruction)),
+      Text(row('ΔP₀ картриджа — итого', r.pressureDropTotal),
+          style: const TextStyle(fontWeight: FontWeight.w600)),
+      if (widget.dpAllowed != null)
+        Text('допустимо ${fmt(widget.dpAllowed, 0)} Па'),
+      Text('Сопротивление: $statusText',
+          style: TextStyle(
+              color: _severityColor(severity), fontWeight: FontWeight.w600)),
+    ]);
+  }
+
+  // --- Чипы статусов (#25) ---
+
+  Widget _chips(CalcResult r) {
+    String text(CheckStatus s, String ok, String warn, String na) =>
+        switch (s) {
+          CheckStatus.ok => ok,
+          CheckStatus.warning => warn,
+          CheckStatus.notApplicable => na,
+          CheckStatus.unknown => '—',
+        };
+    final chips = <(ChipSeverity, String, String)>[
+      (
+        chipSeverity([r.velocityStatus]),
+        'Скорость',
+        text(r.velocityStatus, 'норма', 'внимание', 'перегруз'),
+      ),
+      (
+        pleatSeverity(r.pleatStatus),
+        'Гофрировка',
+        switch (r.pleatStatus) {
+          PleatStatus.ok => 'ОК',
+          PleatStatus.warning => 'сомкнуты у сердцевины',
+          PleatStatus.unknown => '—',
+        },
+      ),
+      (
+        chipSeverity([r.pressureStatus]),
+        'Сопротивление',
+        text(r.pressureStatus, 'в допуске', 'внимание', 'выше допуска'),
+      ),
+      (
+        applicabilitySeverity(r),
+        'Применимость',
+        switch (applicabilitySeverity(r)) {
+          ChipSeverity.ok => (r.temperatureStatus == CheckStatus.unknown &&
+                  r.chemStatus == CheckStatus.unknown &&
+                  r.hMaxStatus == CheckStatus.unknown)
+              ? '—'
+              : 'ОК',
+          ChipSeverity.warning => 'внимание',
+          ChipSeverity.notApplicable => 'неприменим',
+        },
+      ),
+    ];
+    return Wrap(spacing: 8, runSpacing: 8, children: [
+      for (final (severity, label, value) in chips)
+        _StatusChip(
+          color: _severityColor(severity),
+          icon: switch (severity) {
+            ChipSeverity.ok => Icons.check_circle_outline,
+            ChipSeverity.warning => Icons.warning_amber,
+            ChipSeverity.notApplicable => Icons.error_outline,
+          },
+          text: '$label: $value',
+        ),
+    ]);
+  }
+
+  // --- Детализация (#25): свёрнута, состояние переживает перезапуск ---
+
+  Widget _details(CalcResult r) {
+    final (pleatColor, pleatText) = switch (r.pleatStatus) {
+      PleatStatus.ok => (_green, 'ОК'),
+      PleatStatus.warning => (_red, 'Складки сомкнуты у сердцевины'),
+      PleatStatus.unknown => (null, null),
+    };
+    final rows = <_Row>[
+      _Row('Высота гофры (H)', fmt(r.pleatHeight), 'мм'),
+      if (widget.isCone) ...[
+        _Row('Образующая конуса (l)', fmt(r.coneSlant), 'мм'),
+        _Row('Средний диаметр (D_eff)', fmt(r.dEff), 'мм'),
+        _Row('Рабочая образующая (l_раб)', fmt(r.workingLength), 'мм'),
+      ] else
+        _Row('Рабочая высота полотна (L_раб)', fmt(r.workingLength), 'мм'),
+      _Row('Шаг гофры расчётный (W)', fmt(r.pitchCalc), 'мм'),
+      _Row('Число гофр (N)', r.pleatCount?.toString() ?? '—', 'шт',
+          note: 'Округлено вниз до целого'),
+      _Row('Шаг гофры фактический (W_факт)', fmt(r.pitchFact), 'мм'),
+      _Row('β фактический', fmt(r.betaFact), '—'),
+      _Row('Длина одной гофры (L_pleat)', fmt(r.pleatLength), 'мм'),
+      _Row('Общая длина гофры (L_total)', fmt(r.totalLength, 3), 'м'),
+      _Row(
+          widget.isByArea
+              ? 'Площадь фактическая (A_факт)'
+              : 'Площадь фильтрации (A)',
+          fmt(r.area, 3),
+          'м²'),
+      if (widget.isByArea)
+        _Row(
+            'Отклонение от цели',
+            r.areaDeviation == null
+                ? '—'
+                : (r.areaDeviation! * 100).toStringAsFixed(2),
+            '%',
+            note: 'Всегда ≤ 0 из-за округления N вниз'),
+      _Row('Эффективная площадь (A_eff)', fmt(r.areaEff, 3), 'м²'),
+      _Row('Требуемая площадь (A_треб)', fmt(r.areaRequired, 3), 'м²',
+          note: 'Для подбора переносите в обратный режим'),
+      _Row('Допустимый расход (Q_max)', fmt(r.flowMax, 1), 'м³/ч',
+          note: 'Сколько картридж потянет без перегруза'),
+      _Row('Масса полотна', fmt(r.mediaMass, 3), 'кг'),
+      _Row('Шаг у сердцевины (W_in)', fmt(r.pitchInner), 'мм',
+          valueColor: pleatColor, note: pleatText),
+      _Row('Мин. допустимый W_in (2t+g)', fmt(r.pitchInnerMin), 'мм'),
+    ];
+    return ExpansionTile(
+      title: const Text('Промежуточные величины'),
+      initiallyExpanded: _detailsExpanded,
+      onExpansionChanged: _onDetailsChanged,
+      children: [for (final row in rows) _ResultRow(row: row)],
+    );
+  }
+}
+
+/// Шкала скорости: зелёная зона [0, v_доп], красная выше,
+/// маркер текущего v (#25).
+class _SpeedScale extends StatelessWidget {
+  final double v;
+  final double vAllowed;
+  final Color severityColor;
+
+  const _SpeedScale(
+      {required this.v, required this.vAllowed, required this.severityColor});
+
+  @override
+  Widget build(BuildContext context) {
+    final maxV = speedScaleMax(v, vAllowed);
+    const green = Color(0xFF2E7D32);
+    const red = Color(0xFFC62828);
+    return LayoutBuilder(builder: (context, constraints) {
+      final w = constraints.maxWidth;
+      final greenW = w * (vAllowed / maxV);
+      final markerX = w * (v / maxV);
+      return SizedBox(
+        height: 18,
+        child: Stack(children: [
+          Positioned(
+            left: 0,
+            top: 5,
+            height: 8,
+            width: greenW,
+            child: Container(
+              decoration: BoxDecoration(
+                color: green.withValues(alpha: 0.3),
+                borderRadius: const BorderRadius.horizontal(
+                    left: Radius.circular(4)),
+              ),
+            ),
+          ),
+          Positioned(
+            left: greenW,
+            top: 5,
+            height: 8,
+            width: w - greenW,
+            child: Container(
+              decoration: BoxDecoration(
+                color: red.withValues(alpha: 0.3),
+                borderRadius: const BorderRadius.horizontal(
+                    right: Radius.circular(4)),
+              ),
+            ),
+          ),
+          Positioned(
+            left: (markerX - 2).clamp(0.0, w - 4),
+            top: 0,
+            height: 18,
+            width: 4,
+            child: Container(
+              decoration: BoxDecoration(
+                color: severityColor,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+        ]),
+      );
+    });
   }
 }
 
@@ -208,8 +537,7 @@ class _StatusChip extends StatelessWidget {
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         Icon(icon, size: 16, color: color),
         const SizedBox(width: 6),
-        Text(text,
-            style: TextStyle(color: color, fontWeight: FontWeight.w600)),
+        Text(text, style: TextStyle(color: color, fontWeight: FontWeight.w600)),
       ]),
     );
   }
