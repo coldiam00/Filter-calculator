@@ -1,0 +1,265 @@
+/// Двухслойное редактируемое хранилище справочника.
+///
+/// Слой 1 — заводской JSON (asset, только чтение): источник для «сбросить
+/// к заводскому» и подхвата новых записей при обновлении приложения.
+/// Слой 2 — рабочий JSON в каталоге документов приложения.
+///
+/// Обобщённый: один код обслуживает материалы (#22), пыль (#23)
+/// и типоразмеры — специфика задаётся колбэками сериализации.
+/// SharedPreferences намеренно не используется: записи крупные и их будет
+/// всё больше.
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+
+/// Нормализация ключа записи: без учёта регистра, краевых
+/// и повторных пробелов.
+String normalizeEntryName(String name) =>
+    name.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+
+/// Редактируемый справочник с заводским слоем.
+///
+/// Формат заводского JSON: `{"version": N, "items": [...]}`.
+/// Формат рабочего файла: `{"baseVersion": N, "items": [...], "hidden": [...]}`
+/// — `items` хранит ВСЕ записи (включая скрытые заводские), `hidden` —
+/// нормализованные имена скрытых заводских записей.
+class CatalogStore<T> extends ChangeNotifier {
+  CatalogStore({
+    required Future<String> Function() factoryLoader,
+    required Future<File> Function() workingFileLoader,
+    required T Function(Map<String, dynamic> json) fromJson,
+    required Map<String, dynamic> Function(T item) toJson,
+    required String Function(T item) nameOf,
+  })  : _factoryLoader = factoryLoader,
+        _workingFileLoader = workingFileLoader,
+        _fromJson = fromJson,
+        _toJson = toJson,
+        _nameOf = nameOf;
+
+  final Future<String> Function() _factoryLoader;
+  final Future<File> Function() _workingFileLoader;
+  final T Function(Map<String, dynamic> json) _fromJson;
+  final Map<String, dynamic> Function(T item) _toJson;
+  final String Function(T item) _nameOf;
+
+  /// Все записи рабочего слоя (включая скрытые заводские).
+  final List<T> _items = [];
+
+  /// Скрытые заводские записи (нормализованные имена).
+  final Set<String> _hidden = {};
+
+  /// Канонический JSON заводских записей: нормализованное имя → строка.
+  /// Основа проверки «запись изменена пользователем».
+  final Map<String, String> _factoryCanonical = {};
+
+  int _factoryVersion = 0;
+  int _baseVersion = 0;
+  bool _loaded = false;
+
+  /// Хранилище загружено и готово к работе.
+  bool get isLoaded => _loaded;
+
+  /// Видимые записи (скрытые заводские исключены).
+  List<T> get items => List.unmodifiable(
+      _items.where((m) => !_hidden.contains(normalizeEntryName(_nameOf(m)))));
+
+  /// Все записи, включая скрытые (для экспорта).
+  List<T> get allItems => List.unmodifiable(_items);
+
+  /// Версия заводского слоя, на основе которого построен рабочий файл.
+  int get baseVersion => _baseVersion;
+
+  /// Поиск записи по имени (нормализованному), включая скрытые.
+  T? find(String name) {
+    final key = normalizeEntryName(name);
+    for (final m in _items) {
+      if (normalizeEntryName(_nameOf(m)) == key) return m;
+    }
+    return null;
+  }
+
+  /// Имя занято (без учёта регистра и лишних пробелов).
+  /// [except] — запись, которая редактируется (её текущее имя не дубль).
+  bool nameExists(String normalizedName, {String? except}) {
+    final exceptKey = except == null ? null : normalizeEntryName(except);
+    return _items.any((m) {
+      final key = normalizeEntryName(_nameOf(m));
+      return key == normalizedName && key != exceptKey;
+    });
+  }
+
+  /// Запись — из заводского слоя.
+  bool isBuiltin(String name) =>
+      _factoryCanonical.containsKey(normalizeEntryName(name));
+
+  /// Заводская запись изменена пользователем (asset при этом не тронут).
+  bool isModified(String name) {
+    final factory = _factoryCanonical[normalizeEntryName(name)];
+    if (factory == null) return false;
+    final item = find(name);
+    if (item == null) return false;
+    return jsonEncode(_toJson(item)) != factory;
+  }
+
+  /// Заводская запись скрыта пользователем.
+  bool isHidden(String name) => _hidden.contains(normalizeEntryName(name));
+
+  /// Загрузка: первый запуск — рабочий файл копией заводского;
+  /// обновление приложения (version вырос) — подхват новых заводских
+  /// записей без затирания пользовательских правок.
+  Future<void> load() async {
+    final factoryDoc =
+        jsonDecode(await _factoryLoader()) as Map<String, dynamic>;
+    _factoryVersion = factoryDoc['version'] as int;
+    _factoryCanonical
+      ..clear()
+      ..addEntries((factoryDoc['items'] as List<dynamic>).map((e) {
+        final item = _fromJson(e as Map<String, dynamic>);
+        return MapEntry(
+            normalizeEntryName(_nameOf(item)), jsonEncode(_toJson(item)));
+      }));
+
+    final file = await _workingFileLoader();
+    if (!file.existsSync()) {
+      // Первый запуск: копия заводского справочника.
+      _items
+        ..clear()
+        ..addAll((factoryDoc['items'] as List<dynamic>)
+            .map((e) => _fromJson(e as Map<String, dynamic>)));
+      _hidden.clear();
+      _baseVersion = _factoryVersion;
+      await _save();
+    } else {
+      final doc = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+      _baseVersion = doc['baseVersion'] as int? ?? 0;
+      _items
+        ..clear()
+        ..addAll((doc['items'] as List<dynamic>)
+            .map((e) => _fromJson(e as Map<String, dynamic>)));
+      _hidden
+        ..clear()
+        ..addAll((doc['hidden'] as List<dynamic>? ?? []).cast<String>());
+      if (_factoryVersion > _baseVersion) {
+        _mergeFactory(factoryDoc['items'] as List<dynamic>);
+        _baseVersion = _factoryVersion;
+        await _save();
+      }
+    }
+    _loaded = true;
+    notifyListeners();
+  }
+
+  /// Подхват НОВЫХ заводских записей при обновлении приложения.
+  /// Существующие записи (в т.ч. правленые) и скрытия не трогаем.
+  void _mergeFactory(List<dynamic> factoryItems) {
+    final known = <String>{
+      for (final m in _items) normalizeEntryName(_nameOf(m)),
+    };
+    for (final e in factoryItems) {
+      final item = _fromJson(e as Map<String, dynamic>);
+      final key = normalizeEntryName(_nameOf(item));
+      if (!known.contains(key) && !_hidden.contains(key)) {
+        _items.add(item);
+        known.add(key);
+      }
+    }
+  }
+
+  /// Добавить запись. Дубль имени (без учёта регистра и пробелов)
+  /// отклоняется. Если заводская запись с таким именем скрыта — раскрывается.
+  Future<void> add(T item) async {
+    final key = normalizeEntryName(_nameOf(item));
+    if (key.isEmpty) {
+      throw ArgumentError('Пустое имя записи справочника');
+    }
+    if (nameExists(key)) {
+      throw ArgumentError('Запись с таким именем уже есть');
+    }
+    _items.add(item);
+    _hidden.remove(key);
+    await _save();
+  }
+
+  /// Заменить запись [name] на [item] (любую, включая заводскую).
+  /// Переименование допустимо — новое имя проверяется на дубль.
+  Future<void> update(String name, T item) async {
+    final oldKey = normalizeEntryName(name);
+    final newKey = normalizeEntryName(_nameOf(item));
+    final index =
+        _items.indexWhere((m) => normalizeEntryName(_nameOf(m)) == oldKey);
+    if (index < 0) {
+      throw ArgumentError('Запись не найдена: $name');
+    }
+    if (nameExists(newKey, except: name)) {
+      throw ArgumentError('Запись с таким именем уже есть');
+    }
+    _items[index] = item;
+    if (oldKey != newKey) _hidden.remove(oldKey);
+    await _save();
+  }
+
+  /// Удалить: пользовательская запись — насовсем, заводская — скрыть.
+  Future<void> remove(String name) async {
+    final key = normalizeEntryName(name);
+    if (isBuiltin(name)) {
+      _hidden.add(key);
+    } else {
+      _items.removeWhere((m) => normalizeEntryName(_nameOf(m)) == key);
+    }
+    await _save();
+  }
+
+  /// Сбросить заводскую запись к исходным значениям (и раскрыть,
+  /// если была скрыта). Для пользовательской записи — ошибка.
+  Future<void> resetToFactory(String name) async {
+    final key = normalizeEntryName(name);
+    final canonical = _factoryCanonical[key];
+    if (canonical == null) {
+      throw ArgumentError('Не заводская запись: $name');
+    }
+    final factoryItem =
+        _fromJson(jsonDecode(canonical) as Map<String, dynamic>);
+    final index =
+        _items.indexWhere((m) => normalizeEntryName(_nameOf(m)) == key);
+    if (index >= 0) {
+      _items[index] = factoryItem;
+    } else {
+      _items.add(factoryItem);
+    }
+    _hidden.remove(key);
+    await _save();
+  }
+
+  /// Экспорт всего справочника в JSON (формат рабочего файла).
+  String exportJson() => jsonEncode({
+        'baseVersion': _baseVersion,
+        'items': _items.map(_toJson).toList(),
+        'hidden': _hidden.toList(),
+      });
+
+  /// Импорт «заменить полностью»: рабочий слой становится копией [json].
+  Future<void> importJson(String json) async {
+    final doc = jsonDecode(json) as Map<String, dynamic>;
+    final items = (doc['items'] as List<dynamic>)
+        .map((e) => _fromJson(e as Map<String, dynamic>))
+        .toList();
+    _items
+      ..clear()
+      ..addAll(items);
+    _hidden
+      ..clear()
+      ..addAll((doc['hidden'] as List<dynamic>? ?? []).cast<String>());
+    _baseVersion = doc['baseVersion'] as int? ?? _baseVersion;
+    await _save();
+  }
+
+  Future<void> _save() async {
+    final file = await _workingFileLoader();
+    await file.create(recursive: true);
+    await file.writeAsString(exportJson());
+    notifyListeners();
+  }
+}

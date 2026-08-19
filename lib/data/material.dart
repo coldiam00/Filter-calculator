@@ -1,0 +1,316 @@
+/// Модель справочника материалов — Excel 4.11, лист «Материалы».
+///
+/// 13 колонок (B..N), ровно как в Excel. Колонок v_цел/v_макс нет —
+/// удалены в 4.10: скорость определяется процессом и допуском ΔP₀.
+library;
+
+/// Метка достоверности значения (происхождение по группам полей).
+enum Provenance { passport, measured, fieldVerified, provisional }
+
+/// Метка достоверности одного поля: тег + необязательные
+/// «объект» и «дата» (для [Provenance.fieldVerified]).
+class ProvenanceMark {
+  final Provenance tag;
+
+  /// Объект проверки (например, «Гофровочное оборудование»).
+  final String? object;
+
+  /// Дата проверки (например, «19.08.2026»).
+  final String? date;
+
+  const ProvenanceMark(this.tag, {this.object, this.date});
+
+  factory ProvenanceMark.fromJson(Object? json) {
+    if (json is String) {
+      return ProvenanceMark(Provenance.values.byName(json));
+    }
+    final j = json as Map<String, dynamic>;
+    return ProvenanceMark(
+      Provenance.values.byName(j['tag'] as String),
+      object: j['object'] as String?,
+      date: j['date'] as String?,
+    );
+  }
+
+  /// Компактная форма: строка для простых тегов, объект — с реквизитами.
+  Object toJson() {
+    if (object == null && date == null) return tag.name;
+    return {
+      'tag': tag.name,
+      if (object != null) 'object': object,
+      if (date != null) 'date': date,
+    };
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is ProvenanceMark &&
+      other.tag == tag &&
+      other.object == object &&
+      other.date == date;
+
+  @override
+  int get hashCode => Object.hash(tag, object, date);
+}
+
+/// Поля материала, для которых ведутся метки достоверности.
+const kProvenanceFields = [
+  'density',
+  't',
+  'perm',
+  'tMax',
+  'chemResistant',
+  'cleanClass',
+  'hMax',
+];
+
+/// Материал фильтровального полотна — запись справочника.
+class FilterMaterial {
+  /// Ключ, уникален (колонка B).
+  String name;
+
+  /// Группа для группировки (колонка C).
+  String group;
+
+  /// Плотность полотна, г/м² (D) — масса полотна.
+  double density;
+
+  /// Толщина полотна, мм (E) — контроль W_in.
+  double t;
+
+  /// Воздухопроницаемость при 200 Па, л/(м²·с) (F) — ΔP₀ и потолок скорости.
+  double perm;
+
+  /// Рабочая температура «до», °C (G) — контроль температуры.
+  double? tMax;
+
+  /// Мин. размер частиц, мкм (H) — СТРОКА, справочно.
+  String minParticle;
+
+  /// Эффективность, % (I) — СТРОКА, справочно.
+  String efficiency;
+
+  /// Класс очистки (J) — справочно.
+  String cleanClass;
+
+  /// Хим. стойкость (K): Да→true, Нет→false, «—»→null.
+  bool? chemResistant;
+
+  /// Процесс применения (L) — справочно.
+  String process;
+
+  /// Макс. глубина гофры, мм (M) — контроль глубины гофры.
+  double? hMax;
+
+  /// Примечание (N) — подсказка.
+  String? note;
+
+  /// Метки достоверности по группам полей (ключ — имя поля).
+  Map<String, ProvenanceMark> provenance;
+
+  FilterMaterial({
+    required this.name,
+    required this.group,
+    required this.density,
+    required this.t,
+    required this.perm,
+    this.tMax,
+    this.minParticle = '—',
+    this.efficiency = '—',
+    this.cleanClass = '—',
+    this.chemResistant,
+    this.process = '',
+    this.hMax,
+    this.note,
+    Map<String, ProvenanceMark>? provenance,
+  }) : provenance = provenance ?? customProvenance();
+
+  /// Метки для пользовательской записи: значения введены вручную,
+  /// до подтверждения — «предварительное значение».
+  static Map<String, ProvenanceMark> customProvenance() => {
+        for (final f in kProvenanceFields) f: const ProvenanceMark(Provenance.provisional),
+      };
+
+  factory FilterMaterial.fromJson(Map<String, dynamic> j) => FilterMaterial(
+        name: j['name'] as String,
+        group: j['group'] as String,
+        density: (j['density'] as num).toDouble(),
+        t: (j['t'] as num).toDouble(),
+        perm: (j['perm'] as num).toDouble(),
+        tMax: (j['tMax'] as num?)?.toDouble(),
+        // minParticle и efficiency — СТРОКИ (в Excel смешаны 13 и «≥ 99,5»),
+        // парсинг в double уронил бы загрузку.
+        minParticle: j['minParticle'] as String,
+        efficiency: j['efficiency'] as String,
+        cleanClass: j['cleanClass'] as String,
+        chemResistant: j['chemResistant'] as bool?,
+        process: j['process'] as String,
+        hMax: (j['hMax'] as num?)?.toDouble(),
+        note: j['note'] as String?,
+        provenance: {
+          for (final e in (j['provenance'] as Map<String, dynamic>? ?? {}).entries)
+            e.key: ProvenanceMark.fromJson(e.value),
+        },
+      );
+
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'group': group,
+        'density': density,
+        't': t,
+        'perm': perm,
+        'tMax': tMax,
+        'minParticle': minParticle,
+        'efficiency': efficiency,
+        'cleanClass': cleanClass,
+        'chemResistant': chemResistant,
+        'process': process,
+        'hMax': hMax,
+        'note': note,
+        'provenance': {for (final e in provenance.entries) e.key: e.value.toJson()},
+      };
+
+  /// Неизменяемый снимок полей, влияющих на расчёт.
+  MaterialSnapshot snapshot() => MaterialSnapshot(
+        name: name,
+        density: density,
+        t: t,
+        perm: perm,
+        tMax: tMax,
+        chemResistant: chemResistant,
+        hMax: hMax,
+      );
+
+  FilterMaterial copy() => FilterMaterial.fromJson(toJson());
+}
+
+/// Неизменяемая копия материала для расчёта.
+///
+/// `FilterCalculator` остаётся чистой функцией: поля снимка подставляются
+/// в [CalcInputs] (`t`→thickness, `perm`→permeability, `density`→mediaDensity,
+/// `hMax`, `tMax`, `chemResistant`). Снимок сохраняется в историю и попадает
+/// в отчёт: после правки справочника расчёт из истории воспроизводится.
+class MaterialSnapshot {
+  final String name;
+  final double density;
+  final double t;
+  final double perm;
+  final double? tMax;
+  final bool? chemResistant;
+  final double? hMax;
+
+  const MaterialSnapshot({
+    required this.name,
+    required this.density,
+    required this.t,
+    required this.perm,
+    this.tMax,
+    this.chemResistant,
+    this.hMax,
+  });
+
+  factory MaterialSnapshot.fromJson(Map<String, dynamic> j) => MaterialSnapshot(
+        name: j['name'] as String,
+        density: (j['density'] as num).toDouble(),
+        t: (j['t'] as num).toDouble(),
+        perm: (j['perm'] as num).toDouble(),
+        tMax: (j['tMax'] as num?)?.toDouble(),
+        chemResistant: j['chemResistant'] as bool?,
+        hMax: (j['hMax'] as num?)?.toDouble(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'density': density,
+        't': t,
+        'perm': perm,
+        'tMax': tMax,
+        'chemResistant': chemResistant,
+        'hMax': hMax,
+      };
+
+  @override
+  bool operator ==(Object other) =>
+      other is MaterialSnapshot &&
+      other.name == name &&
+      other.density == density &&
+      other.t == t &&
+      other.perm == perm &&
+      other.tMax == tMax &&
+      other.chemResistant == chemResistant &&
+      other.hMax == hMax;
+
+  @override
+  int get hashCode =>
+      Object.hash(name, density, t, perm, tMax, chemResistant, hMax);
+}
+
+/// Результат валидации материала: жёсткие ошибки блокируют сохранение,
+/// мягкие предупреждения — жёлтая подсказка.
+class MaterialIssues {
+  final List<String> errors;
+  final List<String> warnings;
+
+  const MaterialIssues({this.errors = const [], this.warnings = const []});
+
+  bool get isValid => errors.isEmpty;
+}
+
+/// Нормализация имени для проверки дублей:
+/// без учёта регистра, краевых и повторных пробелов.
+String normalizeMaterialName(String name) =>
+    name.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+
+const _softHint = 'Нетипичное значение — проверьте по паспорту';
+
+/// Валидация записи справочника.
+///
+/// Жёсткая (блокирует сохранение): name непустое и уникальное без учёта
+/// регистра; density 0–2000; t 0–5; perm 0–2000; tMax 0–400 или пусто;
+/// hMax 0–500 или пусто.
+/// Мягкая (жёлтая подсказка): t вне 0.3–1.5; density вне 100–400;
+/// perm вне 50–500; hMax вне 20–80.
+///
+/// [nameTaken] — проверка дубля имени (после [normalizeMaterialName]).
+MaterialIssues validateMaterial(
+  FilterMaterial m, {
+  required bool Function(String normalizedName) nameTaken,
+}) {
+  final errors = <String>[];
+  final warnings = <String>[];
+
+  final normalized = normalizeMaterialName(m.name);
+  if (normalized.isEmpty) {
+    errors.add('Укажите название материала');
+  } else if (nameTaken(normalized)) {
+    errors.add('Материал «${m.name.trim()}» уже есть в справочнике');
+  }
+  if (m.density < 0 || m.density > 2000) {
+    errors.add('Плотность вне диапазона 0–2000 г/м²');
+  }
+  if (m.t < 0 || m.t > 5) {
+    errors.add('Толщина вне диапазона 0–5 мм');
+  }
+  if (m.perm < 0 || m.perm > 2000) {
+    errors.add('Воздухопроницаемость вне диапазона 0–2000 л/(м²·с)');
+  }
+  if (m.tMax != null && (m.tMax! < 0 || m.tMax! > 400)) {
+    errors.add('Рабочая температура вне диапазона 0–400 °C');
+  }
+  if (m.hMax != null && (m.hMax! < 0 || m.hMax! > 500)) {
+    errors.add('H_max вне диапазона 0–500 мм');
+  }
+
+  if (m.t < 0.3 || m.t > 1.5) warnings.add('t = ${m.t} мм: $_softHint');
+  if (m.density < 100 || m.density > 400) {
+    warnings.add('Плотность ${m.density} г/м²: $_softHint');
+  }
+  if (m.perm < 50 || m.perm > 500) {
+    warnings.add('P = ${m.perm} л/(м²·с): $_softHint');
+  }
+  if (m.hMax != null && (m.hMax! < 20 || m.hMax! > 80)) {
+    warnings.add('H_max = ${m.hMax} мм: $_softHint');
+  }
+
+  return MaterialIssues(errors: errors, warnings: warnings);
+}

@@ -1,0 +1,510 @@
+{
+  "version": 1,
+  "comment": "Заводской справочник материалов — Excel 4.11, лист «Материалы». Только чтение.",
+  "items": [
+    {
+      "name": "М704",
+      "group": "Полиэстер",
+      "density": 180,
+      "t": 0.46,
+      "perm": 215,
+      "tMax": 80,
+      "minParticle": "0,3–0,4",
+      "efficiency": "13",
+      "cleanClass": "G4",
+      "chemResistant": false,
+      "process": "Порошковая окраска",
+      "hMax": 70,
+      "note": null,
+      "provenance": {
+        "density": "passport",
+        "t": "passport",
+        "perm": "passport",
+        "tMax": "passport",
+        "chemResistant": "passport",
+        "cleanClass": "passport",
+        "hMax": {
+          "tag": "fieldVerified",
+          "object": "Гофровочное оборудование",
+          "date": "19.08.2026"
+        }
+      }
+    },
+    {
+      "name": "М706",
+      "group": "Полиэстер",
+      "density": 240,
+      "t": 0.63,
+      "perm": 147,
+      "tMax": 80,
+      "minParticle": "0,3–0,4",
+      "efficiency": "18",
+      "cleanClass": "G4",
+      "chemResistant": false,
+      "process": "Дробемётная/дробеструйная/пескоструйная обработка",
+      "hMax": 70,
+      "note": null,
+      "provenance": {
+        "density": "passport",
+        "t": "passport",
+        "perm": "passport",
+        "tMax": "passport",
+        "chemResistant": "passport",
+        "cleanClass": "passport",
+        "hMax": {
+          "tag": "fieldVerified",
+          "object": "Гофровочное оборудование",
+          "date": "19.08.2026"
+        }
+      }
+    },
+    {
+      "name": "М701",
+      "group": "Полиэстер",
+      "density": 240,
+      "t": 0.63,
+      "perm": 130,
+      "tMax": 65,
+      "minParticle": "0,3–0,4",
+      "efficiency": "15",
+      "cleanClass": "G4",
+      "chemResistant": true,
+      "process": "Дробемётная/дробеструйная/пескоструйная обработка",
+      "hMax": 70,
+      "note": null,
+      "provenance": {
+        "density": "passport",
+        "t": "passport",
+        "perm": "passport",
+        "tMax": "passport",
+        "chemResistant": "passport",
+        "cleanClass": "passport",
+        "hMax": {
+          "tag": "fieldVerified",
+          "object": "Гофровочное оборудование",
+          "date": "19.08.2026"
+        }
+      }
+    },
+    {
+      "name": "М711",
+      "group": "Полиэстер",
+      "density": 240,
+      "t": 0.6,
+      "perm": 65,
+      "tMax": 65,
+      "minParticle": "0,3–0,4",
+      "efficiency": "99.5",
+      "cleanClass": "E12",
+      "chemResistant": true,
+      "process": "Лазерная/плазменная/газовая резка, шлифовка",
+      "hMax": 70,
+      "note": "Тонкая пыль — скорость ниже",
+      "provenance": {
+        "density": "passport",
+        "t": "passport",
+        "perm": "passport",
+        "tMax": "passport",
+        "chemResistant": "passport",
+        "cleanClass": "passport",
+        "hMax": {
+          "tag": "fieldVerified",
+          "object": "Гофровочное оборудование",
+          "date": "19.08.2026"
+        }
+      }
+    },
+    {
+      "name": "М709",
+      "group": "Полиэстер",
+      "density": 240,
+      "t": 0.62,
+      "perm": 150,
+      "tMax": 65,
+      "minParticle": "0,3–0,4",
+      "efficiency": "17",
+      "cleanClass": "G4",
+      "chemResistant": false,
+      "process": "Дробемётная/дробеструйная/пескоструйная обработка",
+      "hMax": 70,
+      "note": null,
+      "provenance": {
+        "density": "passport",
+        "t": "passport",
+        "perm": "passport",
+        "tMax": "passport",
+        "chemResistant": "passport",
+        "cleanClass": "passport",
+        "hMax": {
+          "tag": "fieldVerified",
+          "object": "Гофровочное оборудование",
+          "date": "19.08.2026"
+        }
+      }
+    },
+    {
+      "name": "М707",
+      "group": "Полиэстер",
+      "density": 240,
+      "t": 0.64,
+      "perm": 65,
+      "tMax": 110,
+      "minParticle": "0,3–0,4",
+      "efficiency": "99.6",
+      "cleanClass": "E12",
+      "chemResistant": true,
+      "process": "Лазерная/плазменная/газовая резка, шлифовка",
+      "hMax": 70,
+      "note": "Тонкая пыль — скорость ниже",
+      "provenance": {
+        "density": "passport",
+        "t": "passport",
+        "perm": "passport",
+        "tMax": "passport",
+        "chemResistant": "passport",
+        "cleanClass": "passport",
+        "hMax": {
+          "tag": "fieldVerified",
+          "object": "Гофровочное оборудование",
+          "date": "19.08.2026"
+        }
+      }
+    },
+    {
+      "name": "М717",
+      "group": "Полиэстер",
+      "density": 330,
+      "t": 0.8,
+      "perm": 200,
+      "tMax": 65,
+      "minParticle": "0,3–0,4",
+      "efficiency": "42.6",
+      "cleanClass": "F7",
+      "chemResistant": true,
+      "process": "Пересыпка угля",
+      "hMax": 70,
+      "note": "Плотное полотно — H_max ниже",
+      "provenance": {
+        "density": "passport",
+        "t": "passport",
+        "perm": "passport",
+        "tMax": "passport",
+        "chemResistant": "passport",
+        "cleanClass": "passport",
+        "hMax": {
+          "tag": "fieldVerified",
+          "object": "Гофровочное оборудование",
+          "date": "19.08.2026"
+        }
+      }
+    },
+    {
+      "name": "М718",
+      "group": "Полиэстер",
+      "density": 320,
+      "t": 0.95,
+      "perm": 200,
+      "tMax": 65,
+      "minParticle": "0,3–0,4",
+      "efficiency": "42.6",
+      "cleanClass": "F7",
+      "chemResistant": true,
+      "process": "По запросу",
+      "hMax": 70,
+      "note": "Плотное полотно — H_max ниже",
+      "provenance": {
+        "density": "passport",
+        "t": "passport",
+        "perm": "passport",
+        "tMax": "passport",
+        "chemResistant": "passport",
+        "cleanClass": "passport",
+        "hMax": {
+          "tag": "fieldVerified",
+          "object": "Гофровочное оборудование",
+          "date": "19.08.2026"
+        }
+      }
+    },
+    {
+      "name": "PTFE",
+      "group": "Полиэстер с мембраной",
+      "density": 350,
+      "t": 1.2,
+      "perm": 91,
+      "tMax": 65,
+      "minParticle": "0,3–0,4",
+      "efficiency": "99.72",
+      "cleanClass": "E12",
+      "chemResistant": false,
+      "process": "По запросу",
+      "hMax": 70,
+      "note": "Поверхностная фильтрация; толстое полотно",
+      "provenance": {
+        "density": "passport",
+        "t": "passport",
+        "perm": "passport",
+        "tMax": "passport",
+        "chemResistant": "passport",
+        "cleanClass": "passport",
+        "hMax": {
+          "tag": "fieldVerified",
+          "object": "Гофровочное оборудование",
+          "date": "19.08.2026"
+        }
+      }
+    },
+    {
+      "name": "Super Material GF0913",
+      "group": "Синтетика",
+      "density": 135,
+      "t": 0.9,
+      "perm": 107,
+      "tMax": 65,
+      "minParticle": "0,3–0,4",
+      "efficiency": "78.8",
+      "cleanClass": "F9",
+      "chemResistant": false,
+      "process": "Газотурбинные установки",
+      "hMax": 70,
+      "note": "Плотное полотно — H_max ниже",
+      "provenance": {
+        "density": "passport",
+        "t": "passport",
+        "perm": "passport",
+        "tMax": "passport",
+        "chemResistant": "passport",
+        "cleanClass": "passport",
+        "hMax": {
+          "tag": "fieldVerified",
+          "object": "Гофровочное оборудование",
+          "date": "19.08.2026"
+        }
+      }
+    },
+    {
+      "name": "М710",
+      "group": "80% целлюлоза / 20% полиэстер",
+      "density": 115,
+      "t": 0.4,
+      "perm": 250,
+      "tMax": 65,
+      "minParticle": "0,3–0,4",
+      "efficiency": "7.3",
+      "cleanClass": "G3",
+      "chemResistant": false,
+      "process": "Дробемётная/дробеструйная/пескоструйная обработка",
+      "hMax": 70,
+      "note": null,
+      "provenance": {
+        "density": "passport",
+        "t": "passport",
+        "perm": "passport",
+        "tMax": "passport",
+        "chemResistant": "passport",
+        "cleanClass": "passport",
+        "hMax": {
+          "tag": "fieldVerified",
+          "object": "Гофровочное оборудование",
+          "date": "19.08.2026"
+        }
+      }
+    },
+    {
+      "name": "М712",
+      "group": "80% целлюлоза / 20% полиэстер",
+      "density": 120,
+      "t": 0.64,
+      "perm": 240,
+      "tMax": 65,
+      "minParticle": "0,3–0,4",
+      "efficiency": "17.8",
+      "cleanClass": "G4",
+      "chemResistant": false,
+      "process": "Дробемётная/дробеструйная/пескоструйная обработка",
+      "hMax": 70,
+      "note": null,
+      "provenance": {
+        "density": "passport",
+        "t": "passport",
+        "perm": "passport",
+        "tMax": "passport",
+        "chemResistant": "passport",
+        "cleanClass": "passport",
+        "hMax": {
+          "tag": "fieldVerified",
+          "object": "Гофровочное оборудование",
+          "date": "19.08.2026"
+        }
+      }
+    },
+    {
+      "name": "М721",
+      "group": "80% целлюлоза / 20% полиэстер",
+      "density": 110,
+      "t": 0.65,
+      "perm": 400,
+      "tMax": 65,
+      "minParticle": "0,3–0,4",
+      "efficiency": "21.9",
+      "cleanClass": "G4-M5",
+      "chemResistant": false,
+      "process": "Дробемётная/дробеструйная/пескоструйная обработка",
+      "hMax": 70,
+      "note": "Самое «дышащее» полотно",
+      "provenance": {
+        "density": "passport",
+        "t": "passport",
+        "perm": "passport",
+        "tMax": "passport",
+        "chemResistant": "passport",
+        "cleanClass": "passport",
+        "hMax": {
+          "tag": "fieldVerified",
+          "object": "Гофровочное оборудование",
+          "date": "19.08.2026"
+        }
+      }
+    },
+    {
+      "name": "М714-1",
+      "group": "80% целлюлоза / 20% полиэстер",
+      "density": 115,
+      "t": 0.6,
+      "perm": 280,
+      "tMax": 65,
+      "minParticle": "0,3–0,4",
+      "efficiency": "66",
+      "cleanClass": "F8",
+      "chemResistant": false,
+      "process": "Газотурбинные установки",
+      "hMax": 70,
+      "note": null,
+      "provenance": {
+        "density": "passport",
+        "t": "passport",
+        "perm": "passport",
+        "tMax": "passport",
+        "chemResistant": "passport",
+        "cleanClass": "passport",
+        "hMax": {
+          "tag": "fieldVerified",
+          "object": "Гофровочное оборудование",
+          "date": "19.08.2026"
+        }
+      }
+    },
+    {
+      "name": "М713",
+      "group": "80% целлюлоза / 20% полиэстер",
+      "density": 135,
+      "t": 0.32,
+      "perm": 180,
+      "tMax": 65,
+      "minParticle": "0,3–0,4",
+      "efficiency": "52.7",
+      "cleanClass": "F7-F8",
+      "chemResistant": false,
+      "process": "Лазерная/плазменная/газовая резка, сварка",
+      "hMax": 70,
+      "note": null,
+      "provenance": {
+        "density": "passport",
+        "t": "passport",
+        "perm": "passport",
+        "tMax": "passport",
+        "chemResistant": "passport",
+        "cleanClass": "passport",
+        "hMax": {
+          "tag": "fieldVerified",
+          "object": "Гофровочное оборудование",
+          "date": "19.08.2026"
+        }
+      }
+    },
+    {
+      "name": "Арамид",
+      "group": "Высокотемпературные",
+      "density": 340,
+      "t": 0.8,
+      "perm": 200,
+      "tMax": 200,
+      "minParticle": "5",
+      "efficiency": "≥ 99,5",
+      "cleanClass": "M6",
+      "chemResistant": true,
+      "process": "Процессы с повышенными температурами",
+      "hMax": 70,
+      "note": "До 200 °C",
+      "provenance": {
+        "density": "passport",
+        "t": "passport",
+        "perm": "passport",
+        "tMax": "passport",
+        "chemResistant": "passport",
+        "cleanClass": "passport",
+        "hMax": {
+          "tag": "fieldVerified",
+          "object": "Гофровочное оборудование",
+          "date": "19.08.2026"
+        }
+      }
+    },
+    {
+      "name": "PPS",
+      "group": "Высокотемпературные",
+      "density": 340,
+      "t": 0.8,
+      "perm": 200,
+      "tMax": 170,
+      "minParticle": "5",
+      "efficiency": "≥ 99,5",
+      "cleanClass": "M6",
+      "chemResistant": true,
+      "process": "Процессы с повышенными температурами",
+      "hMax": 70,
+      "note": "До 170 °C",
+      "provenance": {
+        "density": "passport",
+        "t": "passport",
+        "perm": "passport",
+        "tMax": "passport",
+        "chemResistant": "passport",
+        "cleanClass": "passport",
+        "hMax": {
+          "tag": "fieldVerified",
+          "object": "Гофровочное оборудование",
+          "date": "19.08.2026"
+        }
+      }
+    },
+    {
+      "name": "Ручной ввод",
+      "group": "—",
+      "density": 150,
+      "t": 0.6,
+      "perm": 100,
+      "tMax": 80,
+      "minParticle": "—",
+      "efficiency": "—",
+      "cleanClass": "—",
+      "chemResistant": null,
+      "process": "Пользовательский материал",
+      "hMax": 70,
+      "note": "Заполните параметры в этой строке",
+      "provenance": {
+        "density": "passport",
+        "t": "passport",
+        "perm": "passport",
+        "tMax": "passport",
+        "chemResistant": "passport",
+        "cleanClass": "passport",
+        "hMax": {
+          "tag": "fieldVerified",
+          "object": "Гофровочное оборудование",
+          "date": "19.08.2026"
+        }
+      }
+    }
+  ]
+}
