@@ -35,7 +35,11 @@ class ModeDef {
   });
 
   /// Собирает [CalcInputs] из значений полей.
-  CalcInputs buildInputs(Map<String, double> values) {
+  ///
+  /// [constructionC] — константа конструкции из настроек (#26);
+  /// на расчётных экранах поля C нет. null → умолчание ядра
+  /// (135, Excel Материалы!D26).
+  CalcInputs buildInputs(Map<String, double> values, {double? constructionC}) {
     double v(String key, [double fallback = 0]) =>
         values[key] ??
         fields
@@ -60,6 +64,7 @@ class ModeDef {
       kEff: v('kEff', 1.0),
       gap: v('gap', 2.0),
       flow: v('flow'),
+      constructionC: constructionC ?? 135, // Excel Материалы!D26
     );
   }
 }

@@ -6,12 +6,14 @@ import 'data/dust_catalog.dart';
 import 'data/material.dart';
 import 'data/material_catalog.dart';
 import 'data/param_bus.dart';
+import 'data/settings_store.dart';
 import 'ui/about_screen.dart';
 import 'ui/dust_screen.dart';
 import 'ui/fields.dart';
 import 'ui/history_screen.dart';
 import 'ui/materials_screen.dart';
 import 'ui/mode_screen.dart';
+import 'ui/settings_screen.dart';
 
 void main() {
   runApp(const FilterCalculatorApp());
@@ -65,11 +67,15 @@ class _HomeScreenState extends State<HomeScreen> {
   /// Справочник пыли (#23): то же двухслойное хранилище.
   final CatalogStore<DustType> _dust = createDustCatalog();
 
+  /// Настройки приложения (#26): константа конструкции C.
+  final AppSettings _settings = AppSettings.production();
+
   @override
   void initState() {
     super.initState();
     _materials.load();
     _dust.load();
+    _settings.load();
   }
 
   /// Ключ истории — для перезагрузки при открытии вкладки (#13).
@@ -109,6 +115,7 @@ class _HomeScreenState extends State<HomeScreen> {
           mode: kModes[i],
           bus: _bus,
           initialValues: _pendingValues.remove(i),
+          constructionC: () => _settings.cFor(kModes[i].shape),
         ),
       HistoryScreen(key: _historyKey, onOpen: _openFromHistory),
     ];
@@ -133,6 +140,15 @@ class _HomeScreenState extends State<HomeScreen> {
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute<void>(
                 builder: (_) => DustScreen(catalog: _dust),
+              ),
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.settings_outlined),
+            tooltip: 'Настройки',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => SettingsScreen(settings: _settings),
               ),
             ),
           ),
