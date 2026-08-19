@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
 
+import 'data/catalog_store.dart';
+import 'data/material.dart';
+import 'data/material_catalog.dart';
 import 'data/param_bus.dart';
 import 'ui/about_screen.dart';
 import 'ui/fields.dart';
 import 'ui/history_screen.dart';
+import 'ui/materials_screen.dart';
 import 'ui/mode_screen.dart';
 
 void main() {
@@ -52,6 +56,15 @@ class _HomeScreenState extends State<HomeScreen> {
   /// Общая шина параметров между вкладками (#15).
   final ParamBus _bus = ParamBus();
 
+  /// Справочник материалов (#22): двухслойное хранилище.
+  final CatalogStore<FilterMaterial> _materials = createMaterialCatalog();
+
+  @override
+  void initState() {
+    super.initState();
+    _materials.load();
+  }
+
   /// Ключ истории — для перезагрузки при открытии вкладки (#13).
   final GlobalKey<HistoryScreenState> _historyKey =
       GlobalKey<HistoryScreenState>();
@@ -98,6 +111,15 @@ class _HomeScreenState extends State<HomeScreen> {
         title: Text(
             _index < kModes.length ? kModes[_index].title : 'История расчётов'),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.menu_book_outlined),
+            tooltip: 'Справочник материалов',
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => MaterialsScreen(catalog: _materials),
+              ),
+            ),
+          ),
           IconButton(
             icon: const Icon(Icons.info_outline),
             tooltip: 'О калькуляторе',

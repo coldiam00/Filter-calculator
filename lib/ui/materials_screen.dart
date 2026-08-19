@@ -1,0 +1,609 @@
+import 'package:flutter/material.dart';
+import 'package:share_plus/share_plus.dart';
+
+import '../data/catalog_store.dart';
+import '../data/material.dart' as mat;
+
+/// Экран справочника материалов: список с группировкой, поиск,
+/// фильтр по группе, сортировка, CRUD, экспорт/импорт JSON.
+class MaterialsScreen extends StatefulWidget {
+  final CatalogStore<mat.FilterMaterial> catalog;
+
+  const MaterialsScreen({super.key, required this.catalog});
+
+  @override
+  State<MaterialsScreen> createState() => _MaterialsScreenState();
+}
+
+class _MaterialsScreenState extends State<MaterialsScreen> {
+  String _search = '';
+  String? _groupFilter;
+  bool _sortByGroup = false;
+
+  CatalogStore<mat.FilterMaterial> get catalog => widget.catalog;
+
+  @override
+  void initState() {
+    super.initState();
+    catalog.addListener(_onChange);
+  }
+
+  @override
+  void dispose() {
+    catalog.removeListener(_onChange);
+    super.dispose();
+  }
+
+  void _onChange() => setState(() {});
+
+  List<mat.FilterMaterial> _visible() {
+    final q = _search.trim().toLowerCase();
+    var list = catalog.items.where((m) {
+      if (_groupFilter != null && m.group != _groupFilter) return false;
+      if (q.isEmpty) return true;
+      return m.name.toLowerCase().contains(q) ||
+          m.process.toLowerCase().contains(q);
+    }).toList();
+    list.sort((a, b) => _sortByGroup
+        ? (a.group.compareTo(b.group) != 0
+            ? a.group.compareTo(b.group)
+            : a.name.compareTo(b.name))
+        : a.name.compareTo(b.name));
+    return list;
+  }
+
+  Future<void> _export() async {
+    final json = catalog.exportJson();
+    await Share.share(json, subject: 'Справочник материалов (JSON)');
+  }
+
+  Future<void> _import() async {
+    final controller = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Импорт JSON (заменить полностью)'),
+        content: TextField(
+          controller: controller,
+          maxLines: 10,
+          decoration: const InputDecoration(
+              hintText: 'Вставьте JSON справочника', border: OutlineInputBorder()),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Отмена')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Импорт')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await catalog.importJson(controller.text);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Справочник импортирован')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Ошибка импорта: $e')));
+      }
+    }
+  }
+
+  Future<void> _openEditor({mat.FilterMaterial? existing, mat.FilterMaterial? basedOn}) async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => MaterialEditScreen(
+          catalog: catalog, existing: existing, basedOn: basedOn),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final groups = catalog.items.map((m) => m.group).toSet().toList()..sort();
+    final items = _visible();
+
+    // Группировка списка по полю group.
+    final children = <Widget>[];
+    String? lastGroup;
+    for (final m in items) {
+      if (m.group != lastGroup) {
+        lastGroup = m.group;
+        children.add(Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+          child: Text(m.group, style: Theme.of(context).textTheme.labelLarge),
+        ));
+      }
+      children.add(_MaterialTile(
+        material: m,
+        catalog: catalog,
+        onTap: () async {
+          await Navigator.of(context).push(MaterialPageRoute<void>(
+            builder: (_) =>
+                MaterialDetailScreen(catalog: catalog, name: m.name),
+          ));
+        },
+      ));
+    }
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Материалы'),
+        actions: [
+          PopupMenuButton<String>(
+            onSelected: (v) {
+              switch (v) {
+                case 'export':
+                  _export();
+                case 'import':
+                  _import();
+                case 'sort':
+                  setState(() => _sortByGroup = !_sortByGroup);
+              }
+            },
+            itemBuilder: (ctx) => [
+              const PopupMenuItem(value: 'export', child: Text('Экспорт JSON')),
+              const PopupMenuItem(
+                  value: 'import', child: Text('Импорт JSON (заменить)')),
+              PopupMenuItem(
+                  value: 'sort',
+                  child: Text(_sortByGroup
+                      ? 'Сортировка: по группе'
+                      : 'Сортировка: по названию')),
+            ],
+          ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => _openEditor(),
+        icon: const Icon(Icons.add),
+        label: const Text('Добавить'),
+      ),
+      body: Column(children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          child: Row(children: [
+            Expanded(
+              child: TextField(
+                decoration: const InputDecoration(
+                    prefixIcon: Icon(Icons.search), hintText: 'Поиск'),
+                onChanged: (v) => setState(() => _search = v),
+              ),
+            ),
+            const SizedBox(width: 8),
+            DropdownButton<String?>(
+              value: _groupFilter,
+              hint: const Text('Группа'),
+              items: [
+                const DropdownMenuItem(value: null, child: Text('Все')),
+                for (final g in groups)
+                  DropdownMenuItem(value: g, child: Text(g)),
+              ],
+              onChanged: (v) => setState(() => _groupFilter = v),
+            ),
+          ]),
+        ),
+        Expanded(
+          child: items.isEmpty
+              ? const Center(child: Text('Ничего не найдено'))
+              : ListView(children: children),
+        ),
+      ]),
+    );
+  }
+}
+
+class _MaterialTile extends StatelessWidget {
+  final mat.FilterMaterial material;
+  final CatalogStore<mat.FilterMaterial> catalog;
+  final VoidCallback onTap;
+
+  const _MaterialTile(
+      {required this.material, required this.catalog, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final m = material;
+    return ListTile(
+      title: Text(m.name),
+      subtitle: Text(m.process),
+      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+        if (catalog.isModified(m.name))
+          const Tooltip(message: 'Изменён относительно заводского',
+              child: Icon(Icons.edit_note, color: Colors.blueGrey)),
+        ...m.provenance.entries
+            .where((e) => e.value.tag == mat.Provenance.provisional)
+            .take(1)
+            .map((_) => const Tooltip(
+                message: 'Есть предварительные значения',
+                child: Icon(Icons.warning_amber, color: Colors.amber))),
+        ...m.provenance.entries
+            .where((e) => e.value.tag == mat.Provenance.fieldVerified)
+            .take(1)
+            .map((_) => const Tooltip(
+                message: 'Есть проверенные на объекте значения',
+                child: Icon(Icons.check_circle, color: Colors.green))),
+      ]),
+      onTap: onTap,
+    );
+  }
+}
+
+/// Метка достоверности: provisional — жёлтый значок «предварительное
+/// значение», fieldVerified — зелёная галочка с «объект» и «дата».
+class ProvenanceChip extends StatelessWidget {
+  final mat.ProvenanceMark mark;
+
+  const ProvenanceChip({super.key, required this.mark});
+
+  @override
+  Widget build(BuildContext context) {
+    switch (mark.tag) {
+      case mat.Provenance.provisional:
+        return const _Chip(
+            icon: Icons.warning_amber,
+            color: Colors.amber,
+            text: 'предварительное значение');
+      case mat.Provenance.fieldVerified:
+        final details = [
+          if (mark.object != null) 'объект: ${mark.object}',
+          if (mark.date != null) 'дата: ${mark.date}',
+        ].join(', ');
+        return _Chip(
+            icon: Icons.check_circle,
+            color: Colors.green,
+            text: details.isEmpty ? 'проверено на объекте' : details);
+      case mat.Provenance.passport:
+        return const _Chip(
+            icon: Icons.description_outlined,
+            color: Colors.blueGrey,
+            text: 'паспорт');
+      case mat.Provenance.measured:
+        return const _Chip(
+            icon: Icons.science_outlined,
+            color: Colors.blueGrey,
+            text: 'измерено');
+    }
+  }
+}
+
+class _Chip extends StatelessWidget {
+  final IconData icon;
+  final Color color;
+  final String text;
+
+  const _Chip({required this.icon, required this.color, required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      Icon(icon, size: 14, color: color),
+      const SizedBox(width: 4),
+      Flexible(
+          child: Text(text, style: TextStyle(fontSize: 12, color: color))),
+    ]);
+  }
+}
+
+/// Карточка материала: все поля, метки достоверности, действия.
+class MaterialDetailScreen extends StatelessWidget {
+  final CatalogStore<mat.FilterMaterial> catalog;
+  final String name;
+
+  const MaterialDetailScreen(
+      {super.key, required this.catalog, required this.name});
+
+  static const _labels = {
+    'density': 'Плотность полотна, г/м²',
+    't': 'Толщина полотна, мм',
+    'perm': 'Воздухопроницаемость при 200 Па, л/(м²·с)',
+    'tMax': 'Рабочая температура до, °C',
+    'chemResistant': 'Хим. стойкость',
+    'cleanClass': 'Класс очистки',
+    'hMax': 'H_max гофры, мм',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final m = catalog.find(name);
+    if (m == null) {
+      return Scaffold(
+          appBar: AppBar(), body: const Center(child: Text('Запись удалена')));
+    }
+    String fnum(double? v) =>
+        v == null ? '—' : (v == v.roundToDouble() ? v.toStringAsFixed(0) : '$v');
+    final values = <String, String>{
+      'density': fnum(m.density),
+      't': fnum(m.t),
+      'perm': fnum(m.perm),
+      'tMax': fnum(m.tMax),
+      'chemResistant':
+          m.chemResistant == null ? '—' : (m.chemResistant! ? 'Да' : 'Нет'),
+      'cleanClass': m.cleanClass,
+      'hMax': fnum(m.hMax),
+    };
+
+    return Scaffold(
+      appBar: AppBar(title: Text(m.name)),
+      body: ListView(padding: const EdgeInsets.all(16), children: [
+        Text(m.group, style: Theme.of(context).textTheme.labelLarge),
+        if (catalog.isModified(m.name))
+          const Padding(
+            padding: EdgeInsets.only(top: 4),
+            child: Text('Изменён относительно заводского',
+                style: TextStyle(color: Colors.blueGrey)),
+          ),
+        const SizedBox(height: 12),
+        for (final e in values.entries)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(flex: 2, child: Text(_labels[e.key]!)),
+              Expanded(
+                flex: 3,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(e.value,
+                          style: const TextStyle(fontWeight: FontWeight.w600)),
+                      if (m.provenance[e.key] != null)
+                        ProvenanceChip(mark: m.provenance[e.key]!),
+                    ]),
+              ),
+            ]),
+          ),
+        const Divider(),
+        _infoRow('Мин. размер частиц, мкм', m.minParticle),
+        _infoRow('Эффективность, %', m.efficiency),
+        _infoRow('Процесс применения', m.process),
+        if (m.note != null) _infoRow('Примечание', m.note!),
+        const SizedBox(height: 16),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          FilledButton.icon(
+            icon: const Icon(Icons.edit),
+            label: const Text('Редактировать'),
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) =>
+                  MaterialEditScreen(catalog: catalog, existing: m),
+            )),
+          ),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.copy),
+            label: const Text('Создать на основе'),
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => MaterialEditScreen(catalog: catalog, basedOn: m),
+            )),
+          ),
+          if (catalog.isBuiltin(m.name))
+            OutlinedButton.icon(
+              icon: const Icon(Icons.restart_alt),
+              label: const Text('Сбросить к заводскому'),
+              onPressed: () async {
+                await catalog.resetToFactory(m.name);
+                if (context.mounted) Navigator.of(context).pop();
+              },
+            ),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.delete_outline, color: Colors.red),
+            label: Text(
+                catalog.isBuiltin(m.name) ? 'Скрыть' : 'Удалить',
+                style: const TextStyle(color: Colors.red)),
+            onPressed: () async {
+              final builtin = catalog.isBuiltin(m.name);
+              final ok = await showDialog<bool>(
+                context: context,
+                builder: (ctx) => AlertDialog(
+                  title: Text(builtin ? 'Скрыть материал?' : 'Удалить материал?'),
+                  content: Text(builtin
+                      ? 'Заводская запись «${m.name}» будет скрыта. Вернуть — «Сбросить к заводскому» невозможно до повторного появления; запись останется в файле.'
+                      : 'Пользовательская запись «${m.name}» будет удалена насовсем.'),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(ctx, false),
+                        child: const Text('Отмена')),
+                    FilledButton(
+                        onPressed: () => Navigator.pop(ctx, true),
+                        child: Text(builtin ? 'Скрыть' : 'Удалить')),
+                  ],
+                ),
+              );
+              if (ok == true) {
+                await catalog.remove(m.name);
+                if (context.mounted) Navigator.of(context).pop();
+              }
+            },
+          ),
+        ]),
+      ]),
+    );
+  }
+
+  Widget _infoRow(String label, String value) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(flex: 2, child: Text(label)),
+          Expanded(flex: 3, child: Text(value)),
+        ]),
+      );
+}
+
+/// Форма добавления / редактирования / «создать на основе».
+class MaterialEditScreen extends StatefulWidget {
+  final CatalogStore<mat.FilterMaterial> catalog;
+
+  /// Редактируемая запись (null — создание новой).
+  final mat.FilterMaterial? existing;
+
+  /// Основа для новой записи (кнопка «создать на основе»).
+  final mat.FilterMaterial? basedOn;
+
+  const MaterialEditScreen(
+      {super.key, required this.catalog, this.existing, this.basedOn});
+
+  @override
+  State<MaterialEditScreen> createState() => _MaterialEditScreenState();
+}
+
+class _MaterialEditScreenState extends State<MaterialEditScreen> {
+  late final TextEditingController _name;
+  late final TextEditingController _group;
+  late final TextEditingController _density;
+  late final TextEditingController _t;
+  late final TextEditingController _perm;
+  late final TextEditingController _tMax;
+  late final TextEditingController _minParticle;
+  late final TextEditingController _efficiency;
+  late final TextEditingController _cleanClass;
+  late final TextEditingController _process;
+  late final TextEditingController _hMax;
+  late final TextEditingController _note;
+  bool? _chemResistant;
+
+  List<String> _errors = [];
+  List<String> _warnings = [];
+
+  @override
+  void initState() {
+    super.initState();
+    final src = widget.existing ?? widget.basedOn;
+    String s(double? v) => v?.toString() ?? '';
+    _name = TextEditingController(
+        text: widget.basedOn != null ? '${src!.name} (копия)' : src?.name ?? '');
+    _group = TextEditingController(text: src?.group ?? '');
+    _density = TextEditingController(text: src == null ? '' : s(src.density));
+    _t = TextEditingController(text: src == null ? '' : s(src.t));
+    _perm = TextEditingController(text: src == null ? '' : s(src.perm));
+    _tMax = TextEditingController(text: s(src?.tMax));
+    _minParticle = TextEditingController(text: src?.minParticle ?? '');
+    _efficiency = TextEditingController(text: src?.efficiency ?? '');
+    _cleanClass = TextEditingController(text: src?.cleanClass ?? '');
+    _process = TextEditingController(text: src?.process ?? '');
+    _hMax = TextEditingController(text: s(src?.hMax));
+    _note = TextEditingController(text: src?.note ?? '');
+    _chemResistant = src?.chemResistant;
+  }
+
+  @override
+  void dispose() {
+    for (final c in [
+      _name, _group, _density, _t, _perm, _tMax, _minParticle,
+      _efficiency, _cleanClass, _process, _hMax, _note,
+    ]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  double? _parse(String text) =>
+      double.tryParse(text.trim().replaceAll(',', '.'));
+
+  Future<void> _save() async {
+    final src = widget.existing ?? widget.basedOn;
+    final m = mat.FilterMaterial(
+      name: _name.text.trim(),
+      group: _group.text.trim().isEmpty ? '—' : _group.text.trim(),
+      density: _parse(_density.text) ?? 0,
+      t: _parse(_t.text) ?? 0,
+      perm: _parse(_perm.text) ?? 0,
+      tMax: _parse(_tMax.text),
+      minParticle: _minParticle.text.trim().isEmpty ? '—' : _minParticle.text.trim(),
+      efficiency: _efficiency.text.trim().isEmpty ? '—' : _efficiency.text.trim(),
+      cleanClass: _cleanClass.text.trim().isEmpty ? '—' : _cleanClass.text.trim(),
+      chemResistant: _chemResistant,
+      process: _process.text.trim(),
+      hMax: _parse(_hMax.text),
+      note: _note.text.trim().isEmpty ? null : _note.text.trim(),
+      provenance: src?.provenance,
+    );
+    final issues = mat.validateMaterial(
+      m,
+      nameTaken: (normalized) =>
+          widget.catalog.nameExists(normalized, except: widget.existing?.name),
+    );
+    setState(() {
+      _errors = issues.errors;
+      _warnings = issues.warnings;
+    });
+    if (!issues.isValid) return; // жёсткая валидация блокирует сохранение
+    try {
+      if (widget.existing != null) {
+        await widget.catalog.update(widget.existing!.name, m);
+      } else {
+        await widget.catalog.add(m);
+      }
+      if (mounted) Navigator.of(context).pop();
+    } catch (e) {
+      setState(() => _errors = ['$e']);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+          title: Text(widget.existing != null
+              ? 'Редактировать материал'
+              : 'Новый материал')),
+      body: ListView(padding: const EdgeInsets.all(16), children: [
+        if (_errors.isNotEmpty)
+          for (final e in _errors)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Text(e, style: const TextStyle(color: Colors.red)),
+            ),
+        if (_warnings.isNotEmpty)
+          for (final w in _warnings)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Row(children: [
+                const Icon(Icons.warning_amber, size: 16, color: Colors.amber),
+                const SizedBox(width: 6),
+                Expanded(
+                    child:
+                        Text(w, style: const TextStyle(color: Colors.amber))),
+              ]),
+            ),
+        _field(_name, 'Название (ключ, уникально)'),
+        _field(_group, 'Группа'),
+        _field(_density, 'Плотность, г/м² (0–2000)', number: true),
+        _field(_t, 'Толщина t, мм (0–5)', number: true),
+        _field(_perm, 'Проницаемость P, л/(м²·с) (0–2000)', number: true),
+        _field(_tMax, 'Рабочая температура до, °C (0–400, можно пусто)',
+            number: true),
+        _field(_hMax, 'H_max гофры, мм (0–500, можно пусто)', number: true),
+        _field(_minParticle, 'Мин. размер частиц (строка)'),
+        _field(_efficiency, 'Эффективность, % (строка)'),
+        _field(_cleanClass, 'Класс очистки'),
+        _field(_process, 'Процесс применения'),
+        DropdownButtonFormField<bool?>(
+          initialValue: _chemResistant,
+          decoration: const InputDecoration(labelText: 'Хим. стойкость'),
+          items: const [
+            DropdownMenuItem(value: null, child: Text('— (не указано)')),
+            DropdownMenuItem(value: true, child: Text('Да')),
+            DropdownMenuItem(value: false, child: Text('Нет')),
+          ],
+          onChanged: (v) => setState(() => _chemResistant = v),
+        ),
+        _field(_note, 'Примечание'),
+        const SizedBox(height: 16),
+        FilledButton.icon(
+            onPressed: _save,
+            icon: const Icon(Icons.save),
+            label: const Text('Сохранить')),
+      ]),
+    );
+  }
+
+  Widget _field(TextEditingController c, String label, {bool number = false}) =>
+      Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: TextField(
+          controller: c,
+          keyboardType: number ? TextInputType.number : null,
+          decoration: InputDecoration(labelText: label),
+        ),
+      );
+}
