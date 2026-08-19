@@ -710,6 +710,8 @@ class _ModeScreenState extends State<ModeScreen>
                 result: result,
                 isCone: widget.mode.shape == FilterShape.cone,
                 isByArea: widget.mode.mode == CalcMode.byArea,
+                isStatic: _workMode == WorkMode.static_,
+                dpAllowed: _values['dpAllowed'],
               )
             else
               _missingCard(),
