@@ -9,6 +9,7 @@ import '../data/material.dart';
 import '../data/param_bus.dart';
 import '../engine/calculator.dart';
 import '../share/report.dart';
+import 'cartridge_diagram.dart';
 import 'fields.dart';
 import 'results_view.dart';
 
@@ -72,6 +73,9 @@ class _ModeScreenState extends State<ModeScreen>
   /// правка справочника). Расхождение поля с ней — ручная правка.
   double? _materialTApplied;
 
+  /// Ключ поля в фокусе — размер на схеме подсвечивается (#30).
+  String? _focusedKey;
+
   /// Состояние свёртки секций (по умолчанию: геометрия развёрнута).
   final Map<String, bool> _expanded = {
     'sizes': false,
@@ -103,7 +107,11 @@ class _ModeScreenState extends State<ModeScreen>
           ..addListener(() => _onFieldChanged('gasTemperature'));
 
     for (final key in _controllers.keys) {
-      _focusNodes[key] = FocusNode()..addListener(_onFocusChanged);
+      _focusNodes[key] = FocusNode()
+        ..addListener(() {
+          if (_focusNodes[key]!.hasFocus) _focusedKey = key;
+          _onFocusChanged();
+        });
     }
 
     // Условия из шины (могли быть заданы на другой вкладке).
@@ -154,6 +162,19 @@ class _ModeScreenState extends State<ModeScreen>
 
   bool get _anyFieldFocused =>
       _focusNodes.values.any((n) => n.hasFocus);
+
+  /// Тап по размеру на схеме → скролл к полю и фокус (#30).
+  void _focusField(String key) {
+    final node = _focusNodes[key];
+    if (node == null) return; // расчётная величина — поля нет
+    final ctx = node.context;
+    if (ctx != null) {
+      Scrollable.ensureVisible(ctx,
+          duration: const Duration(milliseconds: 250),
+          alignment: 0.3);
+    }
+    node.requestFocus();
+  }
 
   static String _toText(double v) =>
       v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toString();
@@ -704,6 +725,19 @@ class _ModeScreenState extends State<ModeScreen>
             _pleatSection(),
             if (widget.materials != null) _materialSection(),
             _conditionsSection(),
+            const SizedBox(height: 12),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: CartridgeDiagram(
+                  shape: widget.mode.shape,
+                  values: _values,
+                  result: result,
+                  focusedKey: _focusedKey,
+                  onDimensionTap: _focusField,
+                ),
+              ),
+            ),
             const SizedBox(height: 12),
             if (result != null)
               ResultsView(

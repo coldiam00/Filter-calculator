@@ -106,10 +106,16 @@ class ReportBuilder {
             if (result.errors.isNotEmpty)
               pw.Text(result.errors.join('\n'),
                   style: pw.TextStyle(font: font, color: PdfColors.red))
-            else
+            else ...[
               _pdfTable(font, [
                 for (final row in _resultRows()) [row.$1, row.$2],
               ]),
+              pw.SizedBox(height: 16),
+              pw.Text('Схема (не в масштабе)',
+                  style: pw.TextStyle(font: bold, fontSize: 12)),
+              pw.SizedBox(height: 6),
+              _pdfDiagram(font),
+            ],
             pw.Spacer(),
             pw.Text(
                 'Профиль гофры — треугольный. Скорость фильтрации по эффективной площади.',
@@ -140,6 +146,99 @@ class ReportBuilder {
           ]),
       ],
     );
+  }
+
+  /// Векторная схема картриджа для PDF (#30): сечение + фрагмент гофры.
+  /// Нейтральная палитра (в PDF нет Theme — это не нарушение запрета
+  /// на захардкоженные цвета в lib/ui/cartridge_diagram.dart).
+  pw.Widget _pdfDiagram(pw.Font font) {
+    double v(String k) => (values[k] ?? 0).abs();
+    const stroke = PdfColors.grey800;
+
+    pw.Widget section = pw.CustomPaint(
+      size: const PdfPoint(220, 150),
+      painter: (canvas, size) {
+        final top = 16.0, bottom = size.y - 24;
+        final bodyH = bottom - top;
+        canvas
+          ..setColor(stroke)
+          ..setLineWidth(1);
+        double cx;
+        if (mode.shape == FilterShape.cylinder) {
+          final ratio = (v('height') == 0 ? 1.0 : v('dOut') / v('height'))
+              .clamp(0.25, 4.0);
+          final bodyW = bodyH * ratio > size.x ? size.x : bodyH * ratio;
+          final x0 = (size.x - bodyW) / 2;
+          final inW = bodyW *
+              (v('dOut') == 0 ? 0.5 : (v('dIn') / v('dOut')).clamp(0.05, 1.0));
+          cx = x0 + bodyW / 2;
+          canvas.drawRect(x0, top, bodyW, bodyH);
+          canvas.drawRect(cx - inW / 2, top, inW, bodyH);
+        } else {
+          final dMax = v('dOutTop') > v('dOutBottom')
+              ? v('dOutTop')
+              : v('dOutBottom');
+          final ratio =
+              (v('height') == 0 ? 1.0 : dMax / v('height')).clamp(0.25, 4.0);
+          final bodyW = bodyH * ratio > size.x ? size.x : bodyH * ratio;
+          cx = size.x / 2;
+          final topW = dMax == 0 ? bodyW : bodyW * v('dOutTop') / dMax;
+          final botW = dMax == 0 ? bodyW * 0.5 : bodyW * v('dOutBottom') / dMax;
+          canvas
+            ..moveTo(cx - topW / 2, top)
+            ..lineTo(cx + topW / 2, top)
+            ..lineTo(cx + botW / 2, bottom)
+            ..lineTo(cx - botW / 2, bottom)
+            ..closePath();
+        }
+        canvas.strokePath();
+      },
+    );
+    final sectionCaption = mode.shape == FilterShape.cylinder
+        ? 'Сечение: L = ${_num(v('height'))} мм · D_out = ${_num(v('dOut'))} мм · D_in = ${_num(v('dIn'))} мм'
+        : 'Сечение: L = ${_num(v('height'))} мм · D_верх = ${_num(v('dOutTop'))} мм · D_низ = ${_num(v('dOutBottom'))} мм · D_in_низ = ${_num(v('dInBottom'))} мм';
+
+    pw.Widget pleat = pw.CustomPaint(
+      size: const PdfPoint(220, 90),
+      painter: (canvas, size) {
+        final hVal = (result.pleatHeight ?? 1).abs();
+        final wFact = (result.pitchFact ?? 1).abs();
+        final ratio =
+            (wFact == 0 ? 1.0 : hVal / wFact).clamp(0.25, 4.0);
+        final drawH = size.y - 34;
+        final pitchPx = drawH / ratio;
+        final top = 8.0, bottom = top + drawH;
+        canvas
+          ..setColor(stroke)
+          ..setLineWidth(1)
+          ..moveTo(0, bottom);
+        final n = (size.x / pitchPx).floor().clamp(2, 6);
+        for (var i = 0; i < n; i++) {
+          final x0 = pitchPx * i;
+          canvas
+            ..lineTo(x0 + pitchPx / 2, top)
+            ..lineTo(x0 + pitchPx, bottom);
+        }
+        canvas.strokePath();
+      },
+    );
+
+    return pw.Row(children: [
+      pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+        section,
+        pw.SizedBox(height: 4),
+        pw.Text(sectionCaption, style: pw.TextStyle(font: font, fontSize: 8)),
+      ]),
+      pw.SizedBox(width: 24),
+      pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
+        pleat,
+        pw.SizedBox(height: 4),
+        pw.Text(
+            'Гофра: H = ${_num(result.pleatHeight ?? 0)} мм · '
+            'W_факт = ${_num(result.pitchFact ?? 0)} мм',
+            style: pw.TextStyle(font: font, fontSize: 8)),
+      ]),
+    ]);
   }
 
   List<(String, String)> _resultRows() {
