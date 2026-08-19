@@ -20,6 +20,9 @@ class ModeScreen extends StatefulWidget {
   final ParamBus bus;
   final Map<String, double>? initialValues;
 
+  /// Имя типоразмера из открытой записи истории (#29).
+  final String? initialSizeName;
+
   /// Константа конструкции C из настроек (#26) — геттер, чтобы
   /// перерасчёт брал актуальное значение. null → умолчание ядра.
   final double Function()? constructionC;
@@ -38,6 +41,7 @@ class ModeScreen extends StatefulWidget {
     required this.mode,
     required this.bus,
     this.initialValues,
+    this.initialSizeName,
     this.constructionC,
     this.sizes,
     this.materials,
@@ -76,6 +80,10 @@ class _ModeScreenState extends State<ModeScreen>
   /// Ключ поля в фокусе — размер на схеме подсвечивается (#30).
   String? _focusedKey;
 
+  /// Константа C из открытой записи истории (#29): запись воспроизводится
+  /// с C на момент расчёта, а не с текущей настройкой из #26.
+  double? _constructionCOverride;
+
   /// Состояние свёртки секций (по умолчанию: геометрия развёрнута).
   final Map<String, bool> _expanded = {
     'sizes': false,
@@ -91,6 +99,8 @@ class _ModeScreenState extends State<ModeScreen>
   @override
   void initState() {
     super.initState();
+    _constructionCOverride = widget.initialValues?['constructionC'];
+    _selectedSizeName = widget.initialSizeName;
     for (final f in [...widget.mode.fields, kDpAllowedField]) {
       // Приоритет: значение из истории > общая шина > дефолт.
       final initial = widget.initialValues?[f.key] ??
@@ -262,7 +272,7 @@ class _ModeScreenState extends State<ModeScreen>
       }
       _result = FilterCalculator.calculate(widget.mode.buildInputs(
         _values,
-        constructionC: widget.constructionC?.call(),
+        constructionC: _constructionCOverride ?? widget.constructionC?.call(),
         material: _selectedMaterial?.snapshot(),
         workMode: _workMode,
         // Норма по пыли — только в импульсном режиме; в статическом null.
@@ -285,6 +295,8 @@ class _ModeScreenState extends State<ModeScreen>
     );
     if (name == null) return; // отмена
 
+    // Снимок условий на момент расчёта (#29): запись воспроизводится
+    // независимо от последующих правок справочников и настроек.
     await _store.add(HistoryEntry(
       id: DateTime.now().millisecondsSinceEpoch.toString(),
       createdAt: DateTime.now(),
@@ -292,6 +304,14 @@ class _ModeScreenState extends State<ModeScreen>
       modeTitle: widget.mode.title,
       modeIndex: kModes.indexOf(widget.mode),
       values: _values,
+      material: _selectedMaterial?.snapshot() ?? kFactoryM704Snapshot,
+      dustType: _dustTypeName ?? 'Ручной ввод',
+      workMode: _workMode,
+      dpAllowed: _values['dpAllowed'] ?? 150,
+      gasTemperature: _values['gasTemperature'],
+      aggressive: _aggressive,
+      sizeName: _selectedSize?.name,
+      constructionC: _constructionCOverride ?? widget.constructionC?.call() ?? 135,
     ));
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -305,8 +325,19 @@ class _ModeScreenState extends State<ModeScreen>
   Future<void> _share() async {
     final result = _result;
     if (result == null) return; // расчёт не выполнен — делиться нечем
-    final report =
-        ReportBuilder(mode: widget.mode, values: _values, result: result);
+    final report = ReportBuilder(
+      mode: widget.mode,
+      values: _values,
+      result: result,
+      material: _selectedMaterial?.snapshot(),
+      dustTypeName: _dustTypeName,
+      workMode: _workMode,
+      dpAllowed: _values['dpAllowed'],
+      gasTemperature: _values['gasTemperature'],
+      aggressive: _aggressive,
+      sizeName: _selectedSize?.name,
+      constructionC: _constructionCOverride ?? widget.constructionC?.call(),
+    );
     final choice = await showModalBottomSheet<String>(
       context: context,
       builder: (ctx) => SafeArea(

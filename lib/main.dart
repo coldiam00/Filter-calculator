@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'data/catalog_store.dart';
 import 'data/dust.dart';
 import 'data/dust_catalog.dart';
+import 'data/history_store.dart';
 import 'data/material.dart';
 import 'data/material_catalog.dart';
 import 'data/cartridge_size.dart';
@@ -91,14 +92,27 @@ class _HomeScreenState extends State<HomeScreen> {
   /// Значения, подставленные из истории: modeIndex → (ключ → значение).
   final Map<int, Map<String, double>> _pendingValues = {};
 
+  /// Имена типоразмеров, подставленные из истории (#29).
+  final Map<int, String> _pendingSizeNames = {};
+
   /// Счётчик для принудительного пересоздания экрана режима.
   final Map<int, int> _resetCounter = {};
 
-  void _openFromHistory(int modeIndex, Map<String, double> values) {
-    // Значения уходят в шину — их подхватят все вкладки с такими же полями.
+  /// «Создать на основе» записи истории (#29): числовые условия уходят
+  /// в шину (подхватят все вкладки), локальные поля режима и константа C
+  /// на момент расчёта — через _pendingValues; нечисловые условия
+  /// (материал, режим, пыль, среда) — в шину явно.
+  void _openFromHistory(HistoryEntry entry) {
+    final modeIndex = entry.modeIndex;
+    final values = entryValuesForOpen(entry);
     _bus.updateAll(values, this);
+    _bus.update('material', entry.material.name, this);
+    _bus.update('workMode', entry.workMode, this);
+    _bus.update('aggressive', entry.aggressive, this);
+    _bus.update('dustType', entry.dustType, this);
     setState(() {
       _pendingValues[modeIndex] = values;
+      if (entry.sizeName != null) _pendingSizeNames[modeIndex] = entry.sizeName!;
       _resetCounter[modeIndex] = (_resetCounter[modeIndex] ?? 0) + 1;
       _index = modeIndex;
     });
@@ -121,6 +135,7 @@ class _HomeScreenState extends State<HomeScreen> {
           mode: kModes[i],
           bus: _bus,
           initialValues: _pendingValues.remove(i),
+          initialSizeName: _pendingSizeNames.remove(i),
           constructionC: () => _settings.cFor(kModes[i].shape),
           sizes: _sizes,
           materials: _materials,
