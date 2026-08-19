@@ -1,7 +1,11 @@
-/// Расчётное ядро «Калькулятора картриджных фильтров» v4.2.
+/// Расчётное ядро «Калькулятора картриджных фильтров» v2.0.
 ///
-/// Точный порт формул из «Калькулятор фильтров 4.2.xlsx»:
+/// Точный порт формул из «Калькулятор фильтров 4.11.xlsx»:
 /// 4 режима — Цилиндр_β, Цилиндр_S, Конус_β, Конус_S.
+///
+/// Отличие от 1.1.0: допустимая скорость больше не задаётся вручную
+/// (v_цел/v_макс удалены), а выводится из аддитивной модели сопротивления
+/// чистого картриджа и нормы по пыли.
 library;
 
 import 'dart:math' as math;
@@ -12,16 +16,23 @@ enum FilterShape { cylinder, cone }
 /// Режим расчёта: прямой (по β) или обратный (по целевой площади).
 enum CalcMode { byBeta, byArea }
 
-/// Статус скорости фильтрации: норма / допустимо / перегруз.
-enum SpeedStatus { none, normal, acceptable, overload }
+/// Режим работы фильтра: импульсная продувка / статический (без продувки).
+enum WorkMode { pulse, static_ }
 
 /// Статус гофрировки (контроль смыкания складок у сердцевины).
 enum PleatStatus { unknown, ok, warning }
 
+/// Статус контроля применимости.
+///
+/// [unknown] — данных недостаточно (в Excel «—»); [ok] — контроль пройден;
+/// [warning] — внимание; [notApplicable] — материал/режим неприменим
+/// (в Excel «НЕ ПРИМЕНИМ» / «ПЕРЕГРУЗ»). Ни один статус не блокирует расчёт.
+enum CheckStatus { unknown, ok, warning, notApplicable }
+
 /// Входные параметры расчёта.
 ///
 /// Единицы: размеры — мм, площадь — м², расход — м³/ч,
-/// скорость фильтрации — м/мин.
+/// скорость фильтрации — м/мин, сопротивление — Па.
 class CalcInputs {
   final FilterShape shape;
   final CalcMode mode;
@@ -50,13 +61,11 @@ class CalcInputs {
   /// Целевая площадь фильтрации, м² (режим byArea).
   final double? targetArea;
 
-  /// Толщина фильтровального полотна, мм (типово 0.5–0.7).
+  /// Толщина фильтровального полотна, мм (из справочника материалов).
   final double thickness;
 
-  /// Радиальная погрешность: уменьшает глубину гофры, мм.
-  final double radialTolerance;
-
   /// Высота крышек суммарная (сверху + снизу), мм.
+  /// L — полный габарит, крышки вычитаются.
   final double capsHeight;
 
   /// Коэффициент использования площади (обычно 0.85–0.95).
@@ -65,14 +74,46 @@ class CalcInputs {
   /// Минимальный зазор между складками, мм.
   final double gap;
 
-  /// Планируемый расход воздуха, м³/ч (0 — не считать скорость).
+  /// Планируемый расход воздуха, м³/ч (0 — не считать скорость и ΔP₀).
   final double flow;
 
-  /// Целевая скорость фильтрации, м/мин (ориентир 0.8–1.2).
-  final double vTarget;
+  /// Режим работы: импульсная продувка / статический.
+  final WorkMode workMode;
 
-  /// Предельная скорость фильтрации, м/мин (≥ vTarget).
-  final double vMax;
+  /// Норма скорости по типу пыли, м/мин (снимок справочника пыли;
+  /// null — тип пыли не найден, подставляется потолок 1.2).
+  final double? dustNorm;
+
+  /// Допустимое сопротивление чистого картриджа ΔP₀, Па
+  /// (из паспорта установки; типично 100–250).
+  final double dpAllowed;
+
+  /// Температура газа, °C (null — не задана, контроль «—»).
+  final double? gasTemperature;
+
+  /// Агрессивная среда (да/нет).
+  final bool aggressive;
+
+  /// Воздухопроницаемость полотна при 200 Па (P), л/(м²·с)
+  /// (из справочника материалов; null/0 — ΔP₀ полотна и v_доп не считаются).
+  final double? permeability;
+
+  /// Плотность полотна, г/м² (для массы полотна; null — масса не считается).
+  final double? mediaDensity;
+
+  /// Максимальная глубина гофры по материалу H_max, мм.
+  final double? hMax;
+
+  /// Рабочая температура материала «до», °C.
+  final double? tMax;
+
+  /// Химстойкость материала (null — «—» в справочнике, т.е. «не указано»).
+  final bool? chemResistant;
+
+  /// Константа конструкции C, Па на м/мин — одна на всё приложение.
+  /// Параметр расчёта; ядро не читает файлы/настройки.
+  /// Значение по умолчанию — Excel Материалы!D26.
+  final double constructionC;
 
   const CalcInputs({
     required this.shape,
@@ -86,20 +127,28 @@ class CalcInputs {
     this.beta,
     this.targetArea,
     this.thickness = 0.6,
-    this.radialTolerance = 0,
-    this.capsHeight = 0,
+    this.capsHeight = 35,
     this.kEff = 1.0,
     this.gap = 2.0,
     this.flow = 0,
-    this.vTarget = 1.0,
-    this.vMax = 1.3,
+    this.workMode = WorkMode.pulse,
+    this.dustNorm,
+    this.dpAllowed = 150,
+    this.gasTemperature,
+    this.aggressive = false,
+    this.permeability,
+    this.mediaDensity,
+    this.hMax,
+    this.tMax,
+    this.chemResistant,
+    this.constructionC = 135,
   });
 }
 
 /// Результат расчёта. Поля, которые Excel показывает как «—»,
 /// здесь равны null; критические ошибки — в [errors].
 class CalcResult {
-  /// Радиальная глубина складки за вычетом d, мм.
+  /// Радиальная глубина складки H = (D_out − D_in)/2, мм.
   final double? pleatHeight;
 
   /// Рабочая высота полотна (цилиндр) / рабочая образующая (конус), мм.
@@ -141,11 +190,26 @@ class CalcResult {
   /// Скорость фильтрации v = Q/(60·A_eff), м/мин.
   final double? filtrationSpeed;
 
-  /// Требуемая площадь под расход Q при v_цел, м².
+  /// Допустимая скорость v_доп, м/мин — из допуска ΔP₀ и нормы по пыли.
+  final double? velocityAllowed;
+
+  /// ΔP₀ полотна = 200·(v·1000/60)/P, Па.
+  final double? pressureDropMedia;
+
+  /// ΔP₀ конструкции = C·v, Па.
+  final double? pressureDropConstruction;
+
+  /// ΔP₀ чистого картриджа — итого (полотно + конструкция), Па.
+  final double? pressureDropTotal;
+
+  /// Требуемая площадь A_треб = Q/(60·v_доп·k_eff), м².
   final double? areaRequired;
 
-  /// Допустимый расход 60·v_цел·A_eff, м³/ч.
+  /// Допустимый расход Q_max = 60·v_доп·A_eff, м³/ч.
   final double? flowMax;
+
+  /// Масса полотна на картридж, кг.
+  final double? mediaMass;
 
   /// Шаг гофры у сердцевины (самое узкое место), мм.
   final double? pitchInner;
@@ -153,8 +217,22 @@ class CalcResult {
   /// Минимально допустимый шаг у сердцевины 2·t + g, мм.
   final double? pitchInnerMin;
 
-  final SpeedStatus speedStatus;
   final PleatStatus pleatStatus;
+
+  /// ΔP₀ картриджа vs допустимое.
+  final CheckStatus pressureStatus;
+
+  /// v vs v_доп (в статическом режиме всегда ok — лимит по ΔP₀).
+  final CheckStatus velocityStatus;
+
+  /// Глубина гофры vs H_max материала.
+  final CheckStatus hMaxStatus;
+
+  /// Температура газа vs допустимая для материала.
+  final CheckStatus temperatureStatus;
+
+  /// Химстойкость материала при агрессивной среде.
+  final CheckStatus chemStatus;
 
   /// Текстовые ошибки («ОШИБКА: …», «НЕДОСТИЖИМО: …»).
   final List<String> errors;
@@ -177,12 +255,21 @@ class CalcResult {
     this.areaDeviation,
     this.areaEff,
     this.filtrationSpeed,
+    this.velocityAllowed,
+    this.pressureDropMedia,
+    this.pressureDropConstruction,
+    this.pressureDropTotal,
     this.areaRequired,
     this.flowMax,
+    this.mediaMass,
     this.pitchInner,
     this.pitchInnerMin,
-    this.speedStatus = SpeedStatus.none,
     this.pleatStatus = PleatStatus.unknown,
+    this.pressureStatus = CheckStatus.unknown,
+    this.velocityStatus = CheckStatus.unknown,
+    this.hMaxStatus = CheckStatus.unknown,
+    this.temperatureStatus = CheckStatus.unknown,
+    this.chemStatus = CheckStatus.unknown,
     this.errors = const [],
     this.warnings = const [],
   });
@@ -191,6 +278,9 @@ class CalcResult {
 /// Движок расчёта — статические чистые функции.
 class FilterCalculator {
   /// Основная точка входа: расчёт по входным параметрам.
+  ///
+  /// Чистая функция: все справочные данные (P, плотность, H_max, t_max,
+  /// химстойкость, норма пыли, C) приходят готовым снимком в [CalcInputs].
   static CalcResult calculate(CalcInputs i) {
     final errors = <String>[];
     final warnings = <String>[];
@@ -208,9 +298,6 @@ class FilterCalculator {
         errors.add('ОШИБКА: диаметры должны быть > 0');
       }
     }
-    if (i.vMax < i.vTarget) {
-      warnings.add('v_макс < v_цел: предельная скорость должна быть ≥ целевой');
-    }
     if (errors.isNotEmpty) {
       return CalcResult(errors: errors, warnings: warnings);
     }
@@ -225,12 +312,14 @@ class FilterCalculator {
 
     if (i.shape == FilterShape.cylinder) {
       final dOut = i.dOut!, dIn = i.dIn!;
-      final h = (dOut - dIn) / 2 - i.radialTolerance;
+      // Excel Цилиндр_β!D29 — без вычета радиальной погрешности (d удалён)
+      final h = (dOut - dIn) / 2;
       if (h > 0) {
         pleatHeight = h;
       } else {
-        errors.add('ОШИБКА: d ≥ (D_out−D_in)/2');
+        errors.add('ОШИБКА: D_in ≥ D_out');
       }
+      // Excel Цилиндр_β!D30 — L за вычетом крышек
       final lw = i.height - i.capsHeight;
       if (lw > 0) {
         workingLength = lw;
@@ -241,19 +330,23 @@ class FilterCalculator {
       dInner = dIn;
     } else {
       final dTop = i.dOutTop!, dBottom = i.dOutBottom!, dInB = i.dInBottom!;
-      final h = (dBottom - dInB) / 2 - i.radialTolerance;
+      // Excel Конус_β!D30
+      final h = (dBottom - dInB) / 2;
       if (h > 0) {
         pleatHeight = h;
       } else {
-        errors.add('ОШИБКА: d ≥ (D_низ−D_in_низ)/2');
+        errors.add('ОШИБКА: D_in_низ ≥ D_низ');
       }
+      // Excel Конус_β!D31 — l = √(L² + ((D_низ−D_верх)/2)²)
       coneSlant = math
           .sqrt(i.height * i.height + math.pow((dBottom - dTop) / 2, 2));
+      // Excel Конус_β!D32 — l с поправкой на крышки по оси
       if (i.height - i.capsHeight > 0) {
         workingLength = coneSlant * (i.height - i.capsHeight) / i.height;
       } else {
         errors.add('ОШИБКА: h ≥ L');
       }
+      // Excel Конус_β!D33 — расчёт ведём по среднему сечению
       dEff = (dTop + dBottom) / 2;
       dCalc = dEff;
       dInner = dInB;
@@ -264,11 +357,13 @@ class FilterCalculator {
     if (i.mode == CalcMode.byBeta) {
       final beta = i.beta;
       if (pleatHeight != null && beta != null && beta > 0) {
+        // Excel Цилиндр_β!D31 — W = H / β
         pitchCalc = pleatHeight / beta;
       }
     } else {
       final a = i.targetArea;
       if (pleatHeight != null && workingLength != null && a != null && a > 0) {
+        // Excel Цилиндр_S!D31 — W = H/√(K²−0.25), K = A·10⁶/(2·L_раб·π·D)
         final k = a * 1000000 / (workingLength * math.pi * dCalc * 2);
         final under = k * k - 0.25;
         if (under <= 0) {
@@ -284,6 +379,7 @@ class FilterCalculator {
     double? pitchFact;
     double? betaFact;
     if (pitchCalc != null) {
+      // Excel Цилиндр_β!D32 — округлено ВНИЗ до целого
       final n = (math.pi * dCalc / pitchCalc).floor();
       if (n < 1) {
         // В Excel этот случай падает в #DIV/0! — здесь понятное сообщение.
@@ -291,7 +387,9 @@ class FilterCalculator {
             'НЕДОСТИЖИМО: меньше одной гофры на окружности — увеличьте β/площадь или диаметр');
       } else {
         pleatCount = n;
+        // Excel Цилиндр_β!D33 — фактический шаг при целом N
         pitchFact = math.pi * dCalc / pleatCount;
+        // Excel Цилиндр_β!D34
         betaFact = pleatHeight! / pitchFact;
       }
     }
@@ -303,39 +401,79 @@ class FilterCalculator {
     double? areaDeviation;
     double? areaEff;
     if (pitchFact != null) {
+      // Excel Цилиндр_β!D35 — треугольный профиль: 2·√(H²+(W_факт/2)²)
       pleatLength = 2 *
           math.sqrt(pleatHeight! * pleatHeight +
               math.pow(pitchFact / 2, 2));
+      // Excel Цилиндр_β!D36 — N × L_pleat
       totalLength = pleatCount! * pleatLength / 1000;
       if (workingLength != null) {
+        // Excel Цилиндр_β!D37 — L_раб × L_total
         area = workingLength / 1000 * totalLength;
         if (i.mode == CalcMode.byArea && i.targetArea != null) {
+          // Excel Цилиндр_S!D38
           areaDeviation = area / i.targetArea! - 1;
         }
+        // Excel Цилиндр_β!D38 — A × k_eff
         areaEff = area * i.kEff;
       }
     }
 
-    // --- Скорость фильтрации и производительность ---
+    // --- Скорость фильтрации ---
     double? filtrationSpeed;
-    double? areaRequired;
-    double? flowMax;
-    var speedStatus = SpeedStatus.none;
     if (areaEff != null && i.flow > 0) {
+      // Excel Цилиндр_β!D39 — справочно; лимит задаёт v_доп
       filtrationSpeed = i.flow / (60 * areaEff);
-      if (filtrationSpeed <= i.vTarget) {
-        speedStatus = SpeedStatus.normal;
-      } else if (filtrationSpeed <= i.vMax) {
-        speedStatus = SpeedStatus.acceptable;
-      } else {
-        speedStatus = SpeedStatus.overload;
+    }
+
+    // --- Допустимая скорость v_доп ---
+    // Excel Цилиндр_β!D26 — импульс: min(по допуску ΔP₀, норма пыли);
+    // статика: только ΔP₀; сверху потолок 1.2 м/мин.
+    // Тип пыли не найден (dustNorm == null) → подставляем 1.2.
+    double? velocityAllowed;
+    final p = i.permeability;
+    if (p != null && p > 0) {
+      final byPressure = i.dpAllowed / (200000 / (60 * p) + i.constructionC);
+      final vAllowed = i.workMode == WorkMode.pulse
+          ? math.min(byPressure, i.dustNorm ?? 1.2)
+          : byPressure;
+      velocityAllowed = math.min(vAllowed, 1.2);
+    }
+
+    // --- Аддитивная модель сопротивления чистого картриджа ---
+    double? pressureDropMedia;
+    double? pressureDropConstruction;
+    double? pressureDropTotal;
+    if (filtrationSpeed != null) {
+      if (p != null && p > 0) {
+        // Excel Цилиндр_β!D40 — линейно по проницаемости, только ткань
+        pressureDropMedia = 200 * (filtrationSpeed * 1000 / 60) / p;
+      }
+      // Excel Цилиндр_β!D41 — C × v, от материала не зависит
+      pressureDropConstruction = i.constructionC * filtrationSpeed;
+      if (pressureDropMedia != null) {
+        // Excel Цилиндр_β!D42 — ΔP₀ картриджа = полотно + конструкция
+        pressureDropTotal = pressureDropMedia + pressureDropConstruction;
       }
     }
-    if (i.flow > 0 && i.vTarget > 0) {
-      areaRequired = i.flow / (60 * i.vTarget);
+
+    // --- Требуемая площадь и допустимый расход от v_доп ---
+    double? areaRequired;
+    double? flowMax;
+    if (i.flow > 0 && velocityAllowed != null && velocityAllowed > 0) {
+      // Excel Цилиндр_β!D43 — Q/(60·v_доп·k_eff)
+      areaRequired = i.flow / (60 * velocityAllowed * i.kEff);
     }
-    if (areaEff != null && i.vTarget > 0) {
-      flowMax = 60 * i.vTarget * areaEff;
+    if (areaEff != null && velocityAllowed != null && velocityAllowed > 0) {
+      // Excel Цилиндр_β!D44 — 60·v_доп·A_eff
+      flowMax = 60 * velocityAllowed * areaEff;
+    }
+
+    // --- Масса полотна ---
+    double? mediaMass;
+    if (area != null && i.mediaDensity != null) {
+      // Excel Цилиндр_β!D45 — плотность × площадь A
+      mediaMass = i.mediaDensity! * area / 1000;
     }
 
     // --- Контроль смыкания складок у сердцевины ---
@@ -343,11 +481,47 @@ class FilterCalculator {
     double? pitchInnerMin;
     var pleatStatus = PleatStatus.unknown;
     if (pleatCount != null) {
+      // Excel Цилиндр_β!D47
       pitchInner = math.pi * dInner / pleatCount;
+      // Excel Цилиндр_β!D48 — 2·t + g
       pitchInnerMin = 2 * i.thickness + i.gap;
+      // Excel Цилиндр_β!D49
       pleatStatus =
           pitchInner >= pitchInnerMin ? PleatStatus.ok : PleatStatus.warning;
     }
+
+    // --- Контроли применимости (не блокируют расчёт, в errors не попадают) ---
+    // Excel Цилиндр_β!D53 — ΔP₀ картриджа vs допустимое
+    final pressureStatus = pressureDropTotal == null
+        ? CheckStatus.unknown
+        : (pressureDropTotal <= i.dpAllowed
+            ? CheckStatus.ok
+            : CheckStatus.notApplicable); // «ПЕРЕГРУЗ»
+    // Excel Цилиндр_β!D54 — в статике скорость не лимитируется
+    final velocityStatus = i.workMode == WorkMode.static_
+        ? CheckStatus.ok
+        : (filtrationSpeed == null || velocityAllowed == null
+            ? CheckStatus.unknown
+            : (filtrationSpeed <= velocityAllowed
+                ? CheckStatus.ok
+                : CheckStatus.notApplicable));
+    // Excel Цилиндр_β!D50 — глубина гофры vs H_max материала
+    final hMaxStatus = (pleatHeight == null || i.hMax == null)
+        ? CheckStatus.unknown
+        : (pleatHeight <= i.hMax! ? CheckStatus.ok : CheckStatus.warning);
+    // Excel Цилиндр_β!D51 — температура газа vs допустимая для материала
+    final temperatureStatus = (i.gasTemperature == null || i.tMax == null)
+        ? CheckStatus.unknown
+        : (i.gasTemperature! <= i.tMax!
+            ? CheckStatus.ok
+            : CheckStatus.notApplicable);
+    // Excel Цилиндр_β!D52 — намеренное расхождение с Excel: «—» в
+    // справочнике означает «не указано» (unknown), а не «НЕ ПРИМЕНИМ»
+    final chemStatus = !i.aggressive
+        ? CheckStatus.ok
+        : (i.chemResistant == null
+            ? CheckStatus.unknown
+            : (i.chemResistant! ? CheckStatus.ok : CheckStatus.notApplicable));
 
     return CalcResult(
       pleatHeight: pleatHeight,
@@ -364,12 +538,21 @@ class FilterCalculator {
       areaDeviation: areaDeviation,
       areaEff: areaEff,
       filtrationSpeed: filtrationSpeed,
+      velocityAllowed: velocityAllowed,
+      pressureDropMedia: pressureDropMedia,
+      pressureDropConstruction: pressureDropConstruction,
+      pressureDropTotal: pressureDropTotal,
       areaRequired: areaRequired,
       flowMax: flowMax,
+      mediaMass: mediaMass,
       pitchInner: pitchInner,
       pitchInnerMin: pitchInnerMin,
-      speedStatus: speedStatus,
       pleatStatus: pleatStatus,
+      pressureStatus: pressureStatus,
+      velocityStatus: velocityStatus,
+      hMaxStatus: hMaxStatus,
+      temperatureStatus: temperatureStatus,
+      chemStatus: chemStatus,
       errors: errors,
       warnings: warnings,
     );

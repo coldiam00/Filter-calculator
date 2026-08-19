@@ -144,11 +144,10 @@ class ReportBuilder {
 
   List<(String, String)> _resultRows() {
     final r = result;
-    String speedStatus() => switch (r.speedStatus) {
-          SpeedStatus.normal => 'норма',
-          SpeedStatus.acceptable => 'допустимо',
-          SpeedStatus.overload => 'ПЕРЕГРУЗ',
-          SpeedStatus.none => '',
+    String velocityStatus() => switch (r.velocityStatus) {
+          CheckStatus.ok => 'норма',
+          CheckStatus.notApplicable => 'ПЕРЕГРУЗ',
+          _ => '',
         };
     String pleatStatus() => switch (r.pleatStatus) {
           PleatStatus.ok => 'ОК',
@@ -188,7 +187,7 @@ class ReportBuilder {
       ('Эффективная площадь (A_eff)', '${f(r.areaEff, 3)} м²'),
       (
         'Скорость фильтрации (v)',
-        '${f(r.filtrationSpeed)} м/мин ${speedStatus()}'.trim()
+        '${f(r.filtrationSpeed)} м/мин ${velocityStatus()}'.trim()
       ),
       ('Требуемая площадь (A_треб)', '${f(r.areaRequired, 3)} м²'),
       ('Допустимый расход (Q_max)', '${f(r.flowMax, 1)} м³/ч'),

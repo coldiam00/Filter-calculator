@@ -56,13 +56,10 @@ class ModeDef {
       beta: mode == CalcMode.byBeta ? v('beta') : null,
       targetArea: mode == CalcMode.byArea ? v('targetArea') : null,
       thickness: v('thickness', 0.6),
-      radialTolerance: v('radialTolerance'),
-      capsHeight: v('capsHeight'),
+      capsHeight: v('capsHeight', 35),
       kEff: v('kEff', 1.0),
       gap: v('gap', 2.0),
       flow: v('flow'),
-      vTarget: v('vTarget', 1.0),
-      vMax: v('vMax', 1.3),
     );
   }
 }
@@ -76,26 +73,19 @@ const _thickness = FieldDef(
   hint: 'Толщина фильтровального полотна; типово 0.5–0.7',
   defaultValue: 0.6,
 );
-const _radialTolerance = FieldDef(
-  key: 'radialTolerance',
-  label: 'Погрешность радиальная (d)',
-  unit: 'мм',
-  hint: 'Уменьшает глубину гофры: внутр. сетка, допуски гофрировки',
-  defaultValue: 0,
-);
 const _capsHeightCyl = FieldDef(
   key: 'capsHeight',
   label: 'Высота крышек суммарная (h)',
   unit: 'мм',
   hint: 'Крышки + герметик сверху и снизу; уменьшает высоту полотна по оси',
-  defaultValue: 0,
+  defaultValue: 35,
 );
 const _capsHeightCone = FieldDef(
   key: 'capsHeight',
   label: 'Высота крышек суммарная (h)',
   unit: 'мм',
   hint: 'Крышки + герметик; уменьшает рабочую образующую',
-  defaultValue: 0,
+  defaultValue: 35,
 );
 const _kEff = FieldDef(
   key: 'kEff',
@@ -111,21 +101,6 @@ const _gap = FieldDef(
   hint: 'Запас на регенерацию; используется в контроле W_in',
   defaultValue: 2.0,
 );
-const _vTarget = FieldDef(
-  key: 'vTarget',
-  label: 'Целевая скорость (v_цел)',
-  unit: 'м/мин',
-  hint: 'Норма для вашего материала и пыли; ориентир 0.8–1.2',
-  defaultValue: 1.0,
-);
-const _vMax = FieldDef(
-  key: 'vMax',
-  label: 'Предельная скорость (v_макс)',
-  unit: 'м/мин',
-  hint: 'Выше — перегруз; должна быть ≥ v_цел',
-  defaultValue: 1.3,
-);
-
 FieldDef _flow(double def) => FieldDef(
       key: 'flow',
       label: 'Расход воздуха (Q)',
@@ -209,13 +184,10 @@ final List<ModeDef> kModes = [
         defaultValue: 7,
       ),
       _thickness,
-      _radialTolerance,
       _capsHeightCyl,
       _kEff,
       _gap,
       _flow(3000),
-      _vTarget,
-      _vMax,
     ],
   ),
   ModeDef(
@@ -241,13 +213,10 @@ final List<ModeDef> kModes = [
         defaultValue: 10,
       ),
       _thickness,
-      _radialTolerance,
       _capsHeightCyl,
       _kEff,
       _gap,
       _flow(800),
-      _vTarget,
-      _vMax,
     ],
   ),
   ModeDef(
@@ -268,13 +237,10 @@ final List<ModeDef> kModes = [
         defaultValue: 3,
       ),
       _thickness,
-      _radialTolerance,
       _capsHeightCone,
       _kEff,
       _gap,
       _flow(300),
-      _vTarget,
-      _vMax,
     ],
   ),
   ModeDef(
@@ -295,13 +261,10 @@ final List<ModeDef> kModes = [
         defaultValue: 5.39,
       ),
       _thickness,
-      _radialTolerance,
       _capsHeightCone,
       _kEff,
       _gap,
       _flow(350),
-      _vTarget,
-      _vMax,
     ],
   ),
 ];

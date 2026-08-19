@@ -77,11 +77,10 @@ class ResultsView extends StatelessWidget {
       );
     }
 
-    final (speedColor, speedText) = switch (r.speedStatus) {
-      SpeedStatus.normal => (_green, 'Норма'),
-      SpeedStatus.acceptable => (_amber, 'Допустимо'),
-      SpeedStatus.overload => (_red, 'Перегруз'),
-      SpeedStatus.none => (null, null),
+    final (speedColor, speedText) = switch (r.velocityStatus) {
+      CheckStatus.ok => (_green, 'Норма'),
+      CheckStatus.notApplicable => (_red, 'Перегруз'),
+      _ => (null, null),
     };
     final (pleatColor, pleatText) = switch (r.pleatStatus) {
       PleatStatus.ok => (_green, 'ОК'),
