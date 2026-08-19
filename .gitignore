@@ -51,3 +51,7 @@ app.*.map.json
 keystore/
 android/key.properties
 **/*.jks
+keystore-backup*
+*.7z
+*.p12
+*.keystore
