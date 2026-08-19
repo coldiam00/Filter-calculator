@@ -1,4 +1,73 @@
+import 'package:flutter/services.dart';
+
+import '../data/material.dart' show MaterialSnapshot;
 import '../engine/calculator.dart';
+
+/// Строгий форматтер числового ввода (#28): до 6 цифр целой части,
+/// необязательная дробная до 3 знаков, разделитель «.» или «,».
+/// «1,2,3» и «..» не вводятся: невалидная правка отклоняется целиком
+/// (прежнее значение сохраняется).
+final kNumberInputFormatter = StrictDecimalInputFormatter();
+
+/// Реализация [kNumberInputFormatter]: паттерн ^\d{0,6}([.,]\d{0,3})?$
+/// применяется ко всей строке; FilteringTextInputFormatter.allow не
+/// подходит — он фильтрует совпадения и при анкорном паттерне стирал
+/// бы поле на невалидном символе.
+class StrictDecimalInputFormatter extends TextInputFormatter {
+  static final _pattern = RegExp(r'^\d{0,6}([.,]\d{0,3})?$');
+
+  @override
+  TextEditingValue formatEditUpdate(
+          TextEditingValue oldValue, TextEditingValue newValue) =>
+      _pattern.hasMatch(newValue.text) ? newValue : oldValue;
+}
+
+/// Допустимое сопротивление чистого картриджа ΔP₀: поле условий (#28).
+const kDpAllowedField = FieldDef(
+  key: 'dpAllowed',
+  label: 'Допустимое ΔP₀ чистого картриджа',
+  unit: 'Па',
+  hint:
+      'Из паспорта установки или по возможностям вентилятора. Типично '
+      '100–250 Па. Это сопротивление картриджа целиком — вводится как есть, '
+      'пересчитывать не нужно',
+  defaultValue: 150,
+);
+
+/// Температура газа: единственное НЕОБЯЗАТЕЛЬНОЕ поле (пусто легально —
+/// контроль «—»). defaultValue не подставляется в текст поля.
+const kGasTemperatureField = FieldDef(
+  key: 'gasTemperature',
+  label: 'Температура газа',
+  unit: '°C',
+  hint: 'Пусто — температура не задана, контроль не выполняется («—»)',
+  defaultValue: 0,
+);
+
+/// Диапазон допустимого ΔP₀ (задание #28).
+const kMinDpAllowed = 50.0;
+const kMaxDpAllowed = 400.0;
+
+/// Ошибка диапазона ΔP₀; null — значение корректно (отсутствие значения
+/// покрывается [missingRequiredInputs]).
+String? dpAllowedError(double v) => (v < kMinDpAllowed || v > kMaxDpAllowed)
+    ? 'Вне диапазона ${kMinDpAllowed.toStringAsFixed(0)}–${kMaxDpAllowed.toStringAsFixed(0)} Па'
+    : null;
+
+/// Обязательные поля расчёта: все поля режима + ΔP₀.
+/// Исключение — температура газа (пусто легально).
+Set<String> requiredInputKeys(ModeDef mode) =>
+    {...mode.fields.map((f) => f.key), kDpAllowedField.key};
+
+/// Ключи обязательных полей без заданного значения (пустое или
+/// непарсящееся). Расчёт при непустом результате НЕ выполняется.
+List<String> missingRequiredInputs(ModeDef mode, Map<String, double> values) =>
+    [for (final key in requiredInputKeys(mode)) if (values[key] == null) key];
+
+/// Норма по пыли действует только в импульсном режиме (#28);
+/// в статическом в расчёт уходит null.
+double? effectiveDustNorm(WorkMode mode, double? dustNorm) =>
+    mode == WorkMode.pulse ? dustNorm : null;
 
 /// Описание одного поля ввода: подпись, единица, подсказка из Excel,
 /// значение по умолчанию и ключ для сборки [CalcInputs].
@@ -39,7 +108,21 @@ class ModeDef {
   /// [constructionC] — константа конструкции из настроек (#26);
   /// на расчётных экранах поля C нет. null → умолчание ядра
   /// (135, Excel Материалы!D26).
-  CalcInputs buildInputs(Map<String, double> values, {double? constructionC}) {
+  ///
+  /// Условия задачи (#28): [material] — снимок выбранного материала
+  /// (permeability/плотность/H_max/tMax/химстойкость), [workMode] —
+  /// режим работы, [dustNorm] — норма по пыли (только в импульсном
+  /// режиме; в статическом передавать null), [aggressive] — среда.
+  /// ΔP₀ и температура — в [values] (ключи dpAllowed / gasTemperature).
+  /// Всё с null-умолчаниями — поведение по умолчанию как у ядра 2.0.
+  CalcInputs buildInputs(
+    Map<String, double> values, {
+    double? constructionC,
+    MaterialSnapshot? material,
+    WorkMode? workMode,
+    double? dustNorm,
+    bool? aggressive,
+  }) {
     double v(String key, [double fallback = 0]) =>
         values[key] ??
         fields
@@ -65,6 +148,17 @@ class ModeDef {
       gap: v('gap', 2.0),
       flow: v('flow'),
       constructionC: constructionC ?? 135, // Excel Материалы!D26
+      // Условия задачи (#28); умолчания совпадают с ядром 2.0.
+      workMode: workMode ?? WorkMode.pulse,
+      dustNorm: dustNorm,
+      dpAllowed: v('dpAllowed', 150),
+      gasTemperature: values['gasTemperature'], // пусто легально
+      aggressive: aggressive ?? false,
+      permeability: material?.perm,
+      mediaDensity: material?.density,
+      hMax: material?.hMax,
+      tMax: material?.tMax,
+      chemResistant: material?.chemResistant,
     );
   }
 }
