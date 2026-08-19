@@ -22,7 +22,9 @@ String normalizeEntryName(String name) =>
 
 /// Редактируемый справочник с заводским слоем.
 ///
-/// Формат заводского JSON: `{"version": N, "items": [...]}`.
+/// Формат заводского JSON: `{"version": N, "items": [...]}` — ключ списка
+/// можно переопределить через [factoryItemsKey] (например, «sizes» у
+/// типоразмеров, #27).
 /// Формат рабочего файла: `{"baseVersion": N, "items": [...], "hidden": [...]}`
 /// — `items` хранит ВСЕ записи (включая скрытые заводские), `hidden` —
 /// нормализованные имена скрытых заводских записей.
@@ -33,17 +35,22 @@ class CatalogStore<T> extends ChangeNotifier {
     required T Function(Map<String, dynamic> json) fromJson,
     required Map<String, dynamic> Function(T item) toJson,
     required String Function(T item) nameOf,
+    String factoryItemsKey = 'items',
   })  : _factoryLoader = factoryLoader,
         _workingFileLoader = workingFileLoader,
         _fromJson = fromJson,
         _toJson = toJson,
-        _nameOf = nameOf;
+        _nameOf = nameOf,
+        _factoryItemsKey = factoryItemsKey;
 
   final Future<String> Function() _factoryLoader;
   final Future<File> Function() _workingFileLoader;
   final T Function(Map<String, dynamic> json) _fromJson;
   final Map<String, dynamic> Function(T item) _toJson;
   final String Function(T item) _nameOf;
+
+  /// Ключ списка записей в заводском JSON.
+  final String _factoryItemsKey;
 
   /// Все записи рабочего слоя (включая скрытые заводские).
   final List<T> _items = [];
@@ -116,7 +123,8 @@ class CatalogStore<T> extends ChangeNotifier {
     _factoryVersion = factoryDoc['version'] as int;
     _factoryCanonical
       ..clear()
-      ..addEntries((factoryDoc['items'] as List<dynamic>).map((e) {
+      ..addEntries(
+          (factoryDoc[_factoryItemsKey] as List<dynamic>).map((e) {
         final item = _fromJson(e as Map<String, dynamic>);
         return MapEntry(
             normalizeEntryName(_nameOf(item)), jsonEncode(_toJson(item)));
@@ -127,7 +135,7 @@ class CatalogStore<T> extends ChangeNotifier {
       // Первый запуск: копия заводского справочника.
       _items
         ..clear()
-        ..addAll((factoryDoc['items'] as List<dynamic>)
+        ..addAll((factoryDoc[_factoryItemsKey] as List<dynamic>)
             .map((e) => _fromJson(e as Map<String, dynamic>)));
       _hidden.clear();
       _baseVersion = _factoryVersion;
@@ -143,7 +151,7 @@ class CatalogStore<T> extends ChangeNotifier {
         ..clear()
         ..addAll((doc['hidden'] as List<dynamic>? ?? []).cast<String>());
       if (_factoryVersion > _baseVersion) {
-        _mergeFactory(factoryDoc['items'] as List<dynamic>);
+        _mergeFactory(factoryDoc[_factoryItemsKey] as List<dynamic>);
         _baseVersion = _factoryVersion;
         await _save();
       }

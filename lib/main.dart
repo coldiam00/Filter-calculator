@@ -5,8 +5,10 @@ import 'data/dust.dart';
 import 'data/dust_catalog.dart';
 import 'data/material.dart';
 import 'data/material_catalog.dart';
+import 'data/cartridge_size.dart';
 import 'data/param_bus.dart';
 import 'data/settings_store.dart';
+import 'data/size_catalog.dart';
 import 'ui/about_screen.dart';
 import 'ui/dust_screen.dart';
 import 'ui/fields.dart';
@@ -70,12 +72,16 @@ class _HomeScreenState extends State<HomeScreen> {
   /// Настройки приложения (#26): константа конструкции C.
   final AppSettings _settings = AppSettings.production();
 
+  /// Библиотека типоразмеров (#27): то же двухслойное хранилище.
+  final CatalogStore<CartridgeSize> _sizes = createSizeCatalog();
+
   @override
   void initState() {
     super.initState();
     _materials.load();
     _dust.load();
     _settings.load();
+    _sizes.load();
   }
 
   /// Ключ истории — для перезагрузки при открытии вкладки (#13).
@@ -116,6 +122,7 @@ class _HomeScreenState extends State<HomeScreen> {
           bus: _bus,
           initialValues: _pendingValues.remove(i),
           constructionC: () => _settings.cFor(kModes[i].shape),
+          sizes: _sizes,
         ),
       HistoryScreen(key: _historyKey, onOpen: _openFromHistory),
     ];

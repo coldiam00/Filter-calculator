@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
+import '../data/cartridge_size.dart';
+import '../data/catalog_store.dart';
 import '../data/history_store.dart';
 import '../data/param_bus.dart';
 import '../engine/calculator.dart';
@@ -19,12 +21,16 @@ class ModeScreen extends StatefulWidget {
   /// перерасчёт брал актуальное значение. null → умолчание ядра.
   final double Function()? constructionC;
 
+  /// Библиотека типоразмеров (#27); null — блок типоразмеров скрыт.
+  final CatalogStore<CartridgeSize>? sizes;
+
   const ModeScreen({
     super.key,
     required this.mode,
     required this.bus,
     this.initialValues,
     this.constructionC,
+    this.sizes,
   });
 
   @override
@@ -40,6 +46,9 @@ class _ModeScreenState extends State<ModeScreen>
   /// Флаг: текст контроллера меняется из шины, не писать обратно.
   bool _applyingFromBus = false;
 
+  /// Выбранный типоразмер (#27); ручная правка размеров → «(изменён)».
+  String? _selectedSizeName;
+
   @override
   bool get wantKeepAlive => true;
 
@@ -54,17 +63,21 @@ class _ModeScreenState extends State<ModeScreen>
         ..addListener(() => _onFieldChanged(f.key));
     }
     widget.bus.addListener(_onBusChanged);
+    widget.sizes?.addListener(_onSizesChanged);
     _recalc();
   }
 
   @override
   void dispose() {
     widget.bus.removeListener(_onBusChanged);
+    widget.sizes?.removeListener(_onSizesChanged);
     for (final c in _controllers.values) {
       c.dispose();
     }
     super.dispose();
   }
+
+  void _onSizesChanged() => setState(() {});
 
   static String _toText(double v) =>
       v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toString();
@@ -163,6 +176,140 @@ class _ModeScreenState extends State<ModeScreen>
     if (choice == 'pdf') await report.sharePdf();
   }
 
+  // --- Типоразмеры (#27) ---
+
+  /// Типоразмеры формы текущего режима (конусные не показываются
+  /// на цилиндрических вкладках и наоборот).
+  List<CartridgeSize> get _shapeSizes => widget.sizes == null
+      ? const []
+      : widget.sizes!.items
+          .where((s) => s.shape == widget.mode.shape)
+          .toList();
+
+  /// Выбранный типоразмер этой формы; null — не выбран / удалён из
+  /// библиотеки / не принадлежит форме режима.
+  CartridgeSize? get _selectedSize {
+    final name = _selectedSizeName;
+    if (name == null) return null;
+    final s = widget.sizes?.find(name);
+    if (s == null || s.shape != widget.mode.shape) return null;
+    return s;
+  }
+
+  /// Маркер «(изменён)»: текущие размеры расходятся с выбранным
+  /// типоразмером. Правка не блокируется — только подпись.
+  bool get _selectedSizeModified {
+    final s = _selectedSize;
+    return s != null && !sizeMatchesValues(s, _values);
+  }
+
+  /// Подставить размеры типоразмера в поля (правка не блокируется).
+  void _applySize(CartridgeSize s) {
+    for (final e in sizeValues(s).entries) {
+      final c = _controllers[e.key];
+      if (c != null) c.text = _toText(e.value);
+    }
+    setState(() => _selectedSizeName = s.name);
+  }
+
+  /// Сохранить текущие размеры как типоразмер (диалог имени).
+  Future<void> _saveAsSize() async {
+    final store = widget.sizes;
+    if (store == null) return;
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => const _SizeNameDialog(),
+    );
+    if (name == null) return; // отмена
+
+    final v = _values;
+    double? val(String key) => v[key];
+    final size = switch (widget.mode.shape) {
+      FilterShape.cylinder => CartridgeSize(
+          name: name.trim(),
+          shape: widget.mode.shape,
+          height: val('height') ?? 0,
+          capsHeight: val('capsHeight') ?? 0,
+          dOut: val('dOut'),
+          dIn: val('dIn'),
+        ),
+      FilterShape.cone => CartridgeSize(
+          name: name.trim(),
+          shape: widget.mode.shape,
+          height: val('height') ?? 0,
+          capsHeight: val('capsHeight') ?? 0,
+          dOutTop: val('dOutTop'),
+          dOutBottom: val('dOutBottom'),
+          dInBottom: val('dInBottom'),
+        ),
+    };
+    final errors = validateCartridgeSize(size,
+        nameTaken: (normalized) => store.nameExists(normalized));
+    if (errors.isNotEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(errors.join('\n'))),
+        );
+      }
+      return; // жёсткая валидация блокирует сохранение
+    }
+    await store.add(size);
+    setState(() => _selectedSizeName = size.name);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text('Типоразмер «${size.name}» сохранён'),
+            duration: const Duration(seconds: 2)),
+      );
+    }
+  }
+
+  /// Выбор типоразмера с подписью состояния (#27).
+  Widget _sizeSelector() {
+    final sizes = _shapeSizes;
+    final selected = _selectedSize;
+    return Row(children: [
+      Expanded(
+        child: DropdownButtonFormField<String>(
+          initialValue: selected?.name,
+          decoration: const InputDecoration(
+            labelText: 'Типоразмер',
+            prefixIcon: Icon(Icons.straighten),
+          ),
+          hint: Text(sizes.isEmpty
+              ? 'Библиотека пуста — сохраните текущие размеры'
+              : 'Выбрать типоразмер'),
+          items: [
+            for (final s in sizes)
+              DropdownMenuItem(value: s.name, child: Text(s.name)),
+          ],
+          onChanged: (name) {
+            if (name == null) return;
+            final s = widget.sizes!.find(name);
+            if (s != null) _applySize(s);
+          },
+        ),
+      ),
+      if (selected != null) ...[
+        const SizedBox(width: 8),
+        Tooltip(
+          message: _selectedSizeModified
+              ? 'Размеры изменены вручную относительно типоразмера'
+              : 'Размеры соответствуют типоразмеру',
+          child: Text(
+            _selectedSizeModified
+                ? '${selected.name} (изменён)'
+                : selected.name,
+            style: TextStyle(
+              fontSize: 12,
+              color: _selectedSizeModified ? Colors.amber : Colors.blueGrey,
+            ),
+          ),
+        ),
+      ],
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
     super.build(context);
@@ -177,6 +324,10 @@ class _ModeScreenState extends State<ModeScreen>
               children: [
                 Text('Входные данные',
                     style: Theme.of(context).textTheme.titleMedium),
+                if (widget.sizes != null) ...[
+                  const SizedBox(height: 8),
+                  _sizeSelector(),
+                ],
                 const SizedBox(height: 8),
                 for (final f in widget.mode.fields)
                   _InputField(
@@ -210,6 +361,12 @@ class _ModeScreenState extends State<ModeScreen>
               label: const Text('Поделиться'),
             ),
           ),
+          if (widget.sizes != null)
+            IconButton(
+              onPressed: _saveAsSize,
+              icon: const Icon(Icons.bookmark_add_outlined),
+              tooltip: 'Сохранить размеры как типоразмер',
+            ),
         ]),
       ],
     );
@@ -252,6 +409,51 @@ class _SaveDialogState extends State<_SaveDialog> {
           labelText: 'Имя',
           hintText: 'Например: Объект «Цех №3» или ФВ-450',
           helperText: 'По имени расчёт будет виден в истории',
+        ),
+        onSubmitted: (v) => Navigator.pop(context, v),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Отмена'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _controller.text),
+          child: const Text('Сохранить'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Диалог ввода имени нового типоразмера (#27).
+class _SizeNameDialog extends StatefulWidget {
+  const _SizeNameDialog();
+
+  @override
+  State<_SizeNameDialog> createState() => _SizeNameDialogState();
+}
+
+class _SizeNameDialogState extends State<_SizeNameDialog> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Сохранить размеры как типоразмер'),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        decoration: const InputDecoration(
+          labelText: 'Название',
+          hintText: 'Например: ФВ-450',
+          helperText: 'Сохранятся высота, крышки и диаметры текущего расчёта',
         ),
         onSubmitted: (v) => Navigator.pop(context, v),
       ),
