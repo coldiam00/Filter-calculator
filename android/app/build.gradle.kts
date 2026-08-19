@@ -18,7 +18,8 @@ if (keystorePropertiesFile.exists()) {
 
 android {
     namespace = "com.profilters.filter_calculator"
-    compileSdk = flutter.compileSdkVersion
+    // API 36: file_picker → flutter_plugin_android_lifecycle требует compileSdk >= 36 (issue #53)
+    compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
