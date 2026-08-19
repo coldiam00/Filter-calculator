@@ -1,0 +1,97 @@
+{
+  "version": 1,
+  "comment": "Заводской справочник пыли — Excel 4.11, лист «Пыль». Только чтение.",
+  "items": [
+    {
+      "name": "Порошковая окраска",
+      "character": "Среднедисперсная, сухая",
+      "vNorm": 1,
+      "note": "Типовое применение М704/М706",
+      "provenance": "provisional"
+    },
+    {
+      "name": "Дробемёт / дробеструйная обработка",
+      "character": "Абразивная, среднедисперсная",
+      "vNorm": 0.9,
+      "note": null,
+      "provenance": "provisional"
+    },
+    {
+      "name": "Пескоструйная обработка",
+      "character": "Абразивная",
+      "vNorm": 0.9,
+      "note": null,
+      "provenance": "provisional"
+    },
+    {
+      "name": "Шлифовка / полировка",
+      "character": "Мелкая абразивная",
+      "vNorm": 1,
+      "note": null,
+      "provenance": "provisional"
+    },
+    {
+      "name": "Ручная сварка",
+      "character": "Ультрадисперсный липкий дым",
+      "vNorm": 0.9,
+      "note": "Camfil: 2.5–3.5 ft/min; нагрузка периодическая",
+      "provenance": "passport"
+    },
+    {
+      "name": "Роботизированная сварка, непрерывно",
+      "character": "Ультрадисперсный липкий дым",
+      "vNorm": 0.55,
+      "note": "Camfil: 1.5–2.1 ft/min; нижняя граница для картриджей",
+      "provenance": "passport"
+    },
+    {
+      "name": "Лазер / плазма / газовая резка",
+      "character": "Ультрадисперсный липкий дым",
+      "vNorm": 0.75,
+      "note": "PORVOO: 2–3 ft/min; мембрана/E12 предпочтительны",
+      "provenance": "passport"
+    },
+    {
+      "name": "Сажа / уголь / возгоны",
+      "character": "Мелкая липкая",
+      "vNorm": 0.7,
+      "note": "БНТУ для рукавов: 1.5; для картриджей снижена",
+      "provenance": "provisional"
+    },
+    {
+      "name": "Цемент / минеральная пыль",
+      "character": "Абразивная",
+      "vNorm": 0.8,
+      "note": null,
+      "provenance": "provisional"
+    },
+    {
+      "name": "Деревообработка",
+      "character": "Крупная лёгкая",
+      "vNorm": 1.2,
+      "note": "Ограничено потолком картриджей 1.2 м/мин; база БНТУ для рукавов 3.5",
+      "provenance": "provisional"
+    },
+    {
+      "name": "Зерно / мука / пищевая",
+      "character": "Органическая",
+      "vNorm": 1.2,
+      "note": null,
+      "provenance": "provisional"
+    },
+    {
+      "name": "Атмосферная (КВОУ, ГТУ)",
+      "character": "Ультрадисперсная, малая концентрация",
+      "vNorm": 1,
+      "note": "Только для импульсных КВОУ; при статике норма не применяется",
+      "provenance": "provisional"
+    },
+    {
+      "name": "Ручной ввод",
+      "character": "—",
+      "vNorm": 1,
+      "note": "Своя норма — заполните v_норма",
+      "provenance": "provisional"
+    }
+  ]
+}
