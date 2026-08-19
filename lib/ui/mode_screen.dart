@@ -1,17 +1,19 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../data/cartridge_size.dart';
 import '../data/catalog_store.dart';
+import '../data/dust.dart';
 import '../data/history_store.dart';
+import '../data/material.dart';
 import '../data/param_bus.dart';
 import '../engine/calculator.dart';
 import '../share/report.dart';
 import 'fields.dart';
 import 'results_view.dart';
 
-/// Экран одного режима расчёта: поля ввода + живой результат.
+/// Экран одного режима расчёта: сворачиваемые секции полей + живой
+/// результат (UI ввода 2.0, #28).
 class ModeScreen extends StatefulWidget {
   final ModeDef mode;
   final ParamBus bus;
@@ -21,8 +23,14 @@ class ModeScreen extends StatefulWidget {
   /// перерасчёт брал актуальное значение. null → умолчание ядра.
   final double Function()? constructionC;
 
-  /// Библиотека типоразмеров (#27); null — блок типоразмеров скрыт.
+  /// Библиотека типоразмеров (#27); null — секция типоразмера скрыта.
   final CatalogStore<CartridgeSize>? sizes;
+
+  /// Справочник материалов (#22); null — выбор материала скрыт.
+  final CatalogStore<FilterMaterial>? materials;
+
+  /// Справочник пыли (#23); null — выбор типа пыли скрыт.
+  final CatalogStore<DustType>? dust;
 
   const ModeScreen({
     super.key,
@@ -31,6 +39,8 @@ class ModeScreen extends StatefulWidget {
     this.initialValues,
     this.constructionC,
     this.sizes,
+    this.materials,
+    this.dust,
   });
 
   @override
@@ -40,8 +50,11 @@ class ModeScreen extends StatefulWidget {
 class _ModeScreenState extends State<ModeScreen>
     with AutomaticKeepAliveClientMixin {
   final _controllers = <String, TextEditingController>{};
+  final _focusNodes = <String, FocusNode>{};
   final _store = HistoryStore();
-  late CalcResult _result;
+
+  /// null — обязательные поля не заполнены, расчёт не выполняется.
+  CalcResult? _result;
 
   /// Флаг: текст контроллера меняется из шины, не писать обратно.
   bool _applyingFromBus = false;
@@ -49,35 +62,98 @@ class _ModeScreenState extends State<ModeScreen>
   /// Выбранный типоразмер (#27); ручная правка размеров → «(изменён)».
   String? _selectedSizeName;
 
+  /// Условия задачи (#28) — синхронизируются через шину.
+  WorkMode _workMode = WorkMode.pulse;
+  String? _dustTypeName;
+  String? _materialName;
+  bool _aggressive = false;
+
+  /// Толщина, последний раз подставленная из материала (выбор или
+  /// правка справочника). Расхождение поля с ней — ручная правка.
+  double? _materialTApplied;
+
+  /// Состояние свёртки секций (по умолчанию: геометрия развёрнута).
+  final Map<String, bool> _expanded = {
+    'sizes': false,
+    'geometry': true,
+    'pleat': false,
+    'material': false,
+    'conditions': false,
+  };
+
   @override
   bool get wantKeepAlive => true;
 
   @override
   void initState() {
     super.initState();
-    for (final f in widget.mode.fields) {
-      // Приоритет: значение из истории > общая шина > дефолт режима.
-      final initial =
-          widget.initialValues?[f.key] ?? widget.bus.get(f.key) ?? f.defaultValue;
+    for (final f in [...widget.mode.fields, kDpAllowedField]) {
+      // Приоритет: значение из истории > общая шина > дефолт.
+      final initial = widget.initialValues?[f.key] ??
+          widget.bus.getNum(f.key) ??
+          f.defaultValue;
       _controllers[f.key] = TextEditingController(text: _toText(initial))
         ..addListener(() => _onFieldChanged(f.key));
     }
+    // Температура газа — единственное необязательное поле: пусто легально.
+    final gt = widget.initialValues?['gasTemperature'] ??
+        widget.bus.getNum('gasTemperature');
+    _controllers['gasTemperature'] =
+        TextEditingController(text: gt == null ? '' : _toText(gt))
+          ..addListener(() => _onFieldChanged('gasTemperature'));
+
+    for (final key in _controllers.keys) {
+      _focusNodes[key] = FocusNode()..addListener(_onFocusChanged);
+    }
+
+    // Условия из шины (могли быть заданы на другой вкладке).
+    _workMode = widget.bus.get('workMode') as WorkMode? ?? WorkMode.pulse;
+    _dustTypeName = widget.bus.get('dustType') as String?;
+    _materialName = widget.bus.get('material') as String?;
+    _aggressive = widget.bus.get('aggressive') as bool? ?? false;
+    final m = _selectedMaterial;
+    if (m != null) _materialTApplied = m.t;
+
     widget.bus.addListener(_onBusChanged);
-    widget.sizes?.addListener(_onSizesChanged);
+    widget.sizes?.addListener(_onCatalogChanged);
+    widget.materials?.addListener(_onCatalogChanged);
+    widget.dust?.addListener(_onCatalogChanged);
     _recalc();
   }
 
   @override
   void dispose() {
     widget.bus.removeListener(_onBusChanged);
-    widget.sizes?.removeListener(_onSizesChanged);
+    widget.sizes?.removeListener(_onCatalogChanged);
+    widget.materials?.removeListener(_onCatalogChanged);
+    widget.dust?.removeListener(_onCatalogChanged);
     for (final c in _controllers.values) {
       c.dispose();
+    }
+    for (final n in _focusNodes.values) {
+      n.dispose();
     }
     super.dispose();
   }
 
-  void _onSizesChanged() => setState(() {});
+  void _onCatalogChanged() {
+    // Правка материала в справочнике обновляет подстановку толщины,
+    // если пользователь её не правил вручную.
+    final m = _selectedMaterial;
+    if (m != null &&
+        _materialTApplied != null &&
+        _values['thickness'] == _materialTApplied &&
+        m.t != _materialTApplied) {
+      _controllers['thickness']?.text = _toText(m.t);
+    }
+    if (m != null) _materialTApplied = m.t;
+    setState(() {});
+  }
+
+  void _onFocusChanged() => setState(() {});
+
+  bool get _anyFieldFocused =>
+      _focusNodes.values.any((n) => n.hasFocus);
 
   static String _toText(double v) =>
       v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toString();
@@ -90,18 +166,33 @@ class _ModeScreenState extends State<ModeScreen>
     _recalc();
   }
 
-  /// Подхват значений, изменённых в других вкладках или из истории.
+  /// Подхват условий, изменённых в других вкладках, или из истории.
   void _onBusChanged() {
     if (widget.bus.lastSource == this) return;
     _applyingFromBus = true;
     try {
-      for (final f in widget.mode.fields) {
-        final v = widget.bus.get(f.key);
+      for (final e in _controllers.entries) {
+        final v = widget.bus.getNum(e.key);
         if (v == null) continue;
-        final c = _controllers[f.key]!;
-        final current = double.tryParse(c.text.replaceAll(',', '.'));
+        final current = double.tryParse(e.value.text.replaceAll(',', '.'));
         if (current != v) {
-          c.text = _toText(v);
+          e.value.text = _toText(v);
+        }
+      }
+      final wm = widget.bus.get('workMode') as WorkMode?;
+      if (wm != null) _workMode = wm;
+      final dust = widget.bus.get('dustType') as String?;
+      if (dust != null) _dustTypeName = dust;
+      final agg = widget.bus.get('aggressive') as bool?;
+      if (agg != null) _aggressive = agg;
+      final mat = widget.bus.get('material') as String?;
+      if (mat != null && mat != _materialName) {
+        _materialName = mat;
+        final m = _selectedMaterial;
+        if (m != null) {
+          _materialTApplied = m.t;
+          final c = _controllers['thickness'];
+          if (c != null) c.text = _toText(m.t);
         }
       }
     } finally {
@@ -119,10 +210,48 @@ class _ModeScreenState extends State<ModeScreen>
     return map;
   }
 
+  /// Материал, выбранный в справочнике (null — не выбран/удалён).
+  FilterMaterial? get _selectedMaterial {
+    final name = _materialName;
+    if (name == null) return null;
+    return widget.materials?.find(name);
+  }
+
+  /// Маркер «(изменён)»: толщина расходится с карточкой материала.
+  bool get _materialModified {
+    final m = _selectedMaterial;
+    return m != null && _values['thickness'] != m.t;
+  }
+
+  /// Ключи обязательных полей без значения + ошибка диапазона ΔP₀.
+  List<String> get _missing => missingRequiredInputs(widget.mode, _values);
+
+  String? get _dpError {
+    final v = _values['dpAllowed'];
+    return v == null ? null : dpAllowedError(v);
+  }
+
+  bool get _blocked => _missing.isNotEmpty || _dpError != null;
+
   void _recalc() {
     setState(() {
-      _result = FilterCalculator.calculate(widget.mode
-          .buildInputs(_values, constructionC: widget.constructionC?.call()));
+      if (_blocked) {
+        _result = null; // обязательные поля не заполнены — расчёта нет
+        return;
+      }
+      _result = FilterCalculator.calculate(widget.mode.buildInputs(
+        _values,
+        constructionC: widget.constructionC?.call(),
+        material: _selectedMaterial?.snapshot(),
+        workMode: _workMode,
+        // Норма по пыли — только в импульсном режиме; в статическом null.
+        dustNorm: effectiveDustNorm(
+            _workMode,
+            widget.dust == null
+                ? null
+                : dustNormOr(widget.dust!.items, _dustTypeName)),
+        aggressive: _aggressive,
+      ));
     });
   }
 
@@ -153,8 +282,10 @@ class _ModeScreenState extends State<ModeScreen>
   }
 
   Future<void> _share() async {
+    final result = _result;
+    if (result == null) return; // расчёт не выполнен — делиться нечем
     final report =
-        ReportBuilder(mode: widget.mode, values: _values, result: _result);
+        ReportBuilder(mode: widget.mode, values: _values, result: result);
     final choice = await showModalBottomSheet<String>(
       context: context,
       builder: (ctx) => SafeArea(
@@ -264,18 +395,83 @@ class _ModeScreenState extends State<ModeScreen>
     }
   }
 
-  /// Выбор типоразмера с подписью состояния (#27).
-  Widget _sizeSelector() {
+  // --- Секции (#28) ---
+
+  static const _geometryKeys = {
+    'height', 'dOut', 'dIn', 'dOutTop', 'dOutBottom', 'dInBottom', 'capsHeight',
+  };
+  static const _pleatKeys = {'beta', 'targetArea', 'gap', 'kEff'};
+
+  /// Порядок числовых полей на экране (для TextInputAction next/done).
+  List<String> get _visibleFieldOrder => [
+        for (final f in widget.mode.fields)
+          if (_geometryKeys.contains(f.key)) f.key,
+        for (final f in widget.mode.fields)
+          if (_pleatKeys.contains(f.key)) f.key,
+        'thickness',
+        'flow',
+        'dpAllowed',
+        'gasTemperature',
+      ];
+
+  TextInputAction _actionFor(String key) =>
+      key == _visibleFieldOrder.lastWhere((k) => _controllers.containsKey(k),
+          orElse: () => key)
+          ? TextInputAction.done
+          : TextInputAction.next;
+
+  String _fmt(String key) {
+    final v = _values[key];
+    return v == null ? '—' : _toText(v);
+  }
+
+  Widget _field(FieldDef f) {
+    final missing = _missing.contains(f.key);
+    return _InputField(
+      field: f,
+      controller: _controllers[f.key]!,
+      focusNode: _focusNodes[f.key]!,
+      textInputAction: _actionFor(f.key),
+      errorText: f.key == 'dpAllowed'
+          ? (_dpError ?? (missing ? 'Не задано' : null))
+          : (missing ? 'Не задано' : null),
+    );
+  }
+
+  Widget _section({
+    required String key,
+    required String title,
+    required String summary,
+    required List<Widget> children,
+  }) {
+    return Card(
+      child: ExpansionTile(
+        title: Text(title),
+        subtitle: Text(summary, maxLines: 2, overflow: TextOverflow.ellipsis),
+        initiallyExpanded: _expanded[key] ?? false,
+        onExpansionChanged: (v) => setState(() => _expanded[key] = v),
+        childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+        children: children,
+      ),
+    );
+  }
+
+  Widget _sizesSection() {
     final sizes = _shapeSizes;
     final selected = _selectedSize;
-    return Row(children: [
-      Expanded(
-        child: DropdownButtonFormField<String>(
+    final summary = selected == null
+        ? (sizes.isEmpty ? 'библиотека пуста' : 'не выбран')
+        : _selectedSizeModified
+            ? '${selected.name} (изменён)'
+            : selected.name;
+    return _section(
+      key: 'sizes',
+      title: 'Типоразмер',
+      summary: summary,
+      children: [
+        DropdownButtonFormField<String>(
           initialValue: selected?.name,
-          decoration: const InputDecoration(
-            labelText: 'Типоразмер',
-            prefixIcon: Icon(Icons.straighten),
-          ),
+          decoration: const InputDecoration(labelText: 'Типоразмер'),
           hint: Text(sizes.isEmpty
               ? 'Библиотека пуста — сохраните текущие размеры'
               : 'Выбрать типоразмер'),
@@ -289,87 +485,263 @@ class _ModeScreenState extends State<ModeScreen>
             if (s != null) _applySize(s);
           },
         ),
-      ),
-      if (selected != null) ...[
-        const SizedBox(width: 8),
-        Tooltip(
-          message: _selectedSizeModified
-              ? 'Размеры изменены вручную относительно типоразмера'
-              : 'Размеры соответствуют типоразмеру',
-          child: Text(
-            _selectedSizeModified
-                ? '${selected.name} (изменён)'
-                : selected.name,
-            style: TextStyle(
-              fontSize: 12,
-              color: _selectedSizeModified ? Colors.amber : Colors.blueGrey,
-            ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: _saveAsSize,
+            icon: const Icon(Icons.bookmark_add_outlined),
+            label: const Text('Сохранить текущие как типоразмер'),
           ),
         ),
       ],
-    ]);
+    );
+  }
+
+  Widget _geometrySection() {
+    final summary = widget.mode.shape == FilterShape.cylinder
+        ? '${_fmt('height')} × ⌀${_fmt('dOut')}/${_fmt('dIn')}'
+        : '${_fmt('height')} × ⌀${_fmt('dOutTop')}/${_fmt('dOutBottom')}';
+    return _section(
+      key: 'geometry',
+      title: 'Геометрия',
+      summary: summary,
+      children: [
+        for (final f in widget.mode.fields)
+          if (_geometryKeys.contains(f.key)) _field(f),
+      ],
+    );
+  }
+
+  Widget _pleatSection() {
+    final summary = widget.mode.mode == CalcMode.byBeta
+        ? 'β=${_fmt('beta')}, g=${_fmt('gap')}, k_eff=${_fmt('kEff')}'
+        : 'A=${_fmt('targetArea')} м², g=${_fmt('gap')}, k_eff=${_fmt('kEff')}';
+    return _section(
+      key: 'pleat',
+      title: 'Гофрировка',
+      summary: summary,
+      children: [
+        for (final f in widget.mode.fields)
+          if (_pleatKeys.contains(f.key)) _field(f),
+      ],
+    );
+  }
+
+  Widget _materialSection() {
+    final m = _selectedMaterial;
+    final summary = m == null
+        ? 'не выбран'
+        : _materialModified
+            ? '${m.name} (изменён)'
+            : m.name;
+    final thicknessField =
+        widget.mode.fields.where((f) => f.key == 'thickness').first;
+    return _section(
+      key: 'material',
+      title: 'Материал',
+      summary: summary,
+      children: [
+        DropdownButtonFormField<String>(
+          initialValue: m?.name,
+          decoration: const InputDecoration(labelText: 'Материал'),
+          hint: const Text('Выбрать из справочника'),
+          items: [
+            for (final item in widget.materials?.items ?? <FilterMaterial>[])
+              DropdownMenuItem(value: item.name, child: Text(item.name)),
+          ],
+          onChanged: (name) {
+            if (name == null) return;
+            setState(() {
+              _materialName = name;
+              final sel = _selectedMaterial;
+              if (sel != null) {
+                _materialTApplied = sel.t;
+                _controllers['thickness']?.text = _toText(sel.t);
+              }
+            });
+            widget.bus.update('material', name, this);
+          },
+        ),
+        if (m != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Text(
+              [
+                m.group,
+                'P = ${_toText(m.perm)} л/(м²·с)',
+                if (m.tMax != null) 't до ${_toText(m.tMax!)} °C',
+                if (m.chemResistant != null)
+                  'химстойкость: ${m.chemResistant! ? 'да' : 'нет'}',
+                if (_materialModified) 'толщина изменена вручную',
+              ].join(' · '),
+              style: TextStyle(
+                  fontSize: 12,
+                  color: _materialModified ? Colors.amber : Colors.blueGrey),
+            ),
+          ),
+        _field(thicknessField),
+      ],
+    );
+  }
+
+  Widget _conditionsSection() {
+    final pulse = _workMode == WorkMode.pulse;
+    final summary = '${pulse ? 'Импульсная' : 'Статический'} · '
+        '${_dustTypeName ?? 'пыль не выбрана'} · '
+        'Q=${_fmt('flow')} · ΔP₀=${_fmt('dpAllowed')}';
+    final flowField =
+        widget.mode.fields.where((f) => f.key == 'flow').first;
+    return _section(
+      key: 'conditions',
+      title: 'Условия эксплуатации',
+      summary: summary,
+      children: [
+        DropdownButtonFormField<WorkMode>(
+          initialValue: _workMode,
+          decoration: const InputDecoration(labelText: 'Режим работы'),
+          items: const [
+            DropdownMenuItem(
+                value: WorkMode.pulse, child: Text('Импульсная продувка')),
+            DropdownMenuItem(
+                value: WorkMode.static_,
+                child: Text('Статический (без продувки)')),
+          ],
+          onChanged: (mode) {
+            if (mode == null) return;
+            setState(() => _workMode = mode);
+            widget.bus.update('workMode', mode, this);
+            _recalc();
+          },
+        ),
+        const SizedBox(height: 10),
+        DropdownButtonFormField<String>(
+          initialValue: widget.dust?.find(_dustTypeName ?? '')?.name,
+          decoration: const InputDecoration(labelText: 'Тип пыли'),
+          hint: const Text('Выбрать из справочника'),
+          items: [
+            for (final d in widget.dust?.items ?? <DustType>[])
+              DropdownMenuItem(value: d.name, child: Text(d.name)),
+          ],
+          // В статическом режиме норма по пыли не применяется — серым.
+          onChanged: !pulse
+              ? null
+              : (name) {
+                  if (name == null) return;
+                  setState(() => _dustTypeName = name);
+                  widget.bus.update('dustType', name, this);
+                  _recalc();
+                },
+        ),
+        if (!pulse)
+          const Padding(
+            padding: EdgeInsets.only(top: 4),
+            child: Text(
+              'В статическом режиме норма по пыли не применяется',
+              style: TextStyle(fontSize: 12, color: Colors.blueGrey),
+            ),
+          ),
+        const SizedBox(height: 10),
+        _field(flowField),
+        _field(kDpAllowedField),
+        _field(kGasTemperatureField),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Агрессивная среда'),
+          value: _aggressive,
+          onChanged: (v) {
+            setState(() => _aggressive = v);
+            widget.bus.update('aggressive', v, this);
+            _recalc();
+          },
+        ),
+      ],
+    );
+  }
+
+  /// Плашка вместо результатов, когда обязательные поля не заполнены.
+  Widget _missingCard() {
+    return Card(
+      color: Colors.amber.withValues(alpha: 0.08),
+      child: const Padding(
+        padding: EdgeInsets.all(16),
+        child: Row(children: [
+          Icon(Icons.warning_amber, color: Colors.amber),
+          SizedBox(width: 8),
+          Expanded(child: Text('Заполните обязательные поля')),
+        ]),
+      ),
+    );
+  }
+
+  /// Кнопка «Готово» над цифровой клавиатурой (#28).
+  Widget _doneBar() {
+    return Material(
+      elevation: 4,
+      child: SafeArea(
+        top: false,
+        child: Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(
+            onPressed: () => FocusScope.of(context).unfocus(),
+            child: const Text('Готово'),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
-      children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Входные данные',
-                    style: Theme.of(context).textTheme.titleMedium),
-                if (widget.sizes != null) ...[
-                  const SizedBox(height: 8),
-                  _sizeSelector(),
-                ],
-                const SizedBox(height: 8),
-                for (final f in widget.mode.fields)
-                  _InputField(
-                    field: f,
-                    controller: _controllers[f.key]!,
-                  ),
-              ],
-            ),
-          ),
+    final result = _result;
+    return Column(children: [
+      Expanded(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
+          children: [
+            if (widget.sizes != null) _sizesSection(),
+            _geometrySection(),
+            _pleatSection(),
+            if (widget.materials != null) _materialSection(),
+            _conditionsSection(),
+            const SizedBox(height: 12),
+            if (result != null)
+              ResultsView(
+                result: result,
+                isCone: widget.mode.shape == FilterShape.cone,
+                isByArea: widget.mode.mode == CalcMode.byArea,
+              )
+            else
+              _missingCard(),
+            const SizedBox(height: 12),
+            Row(children: [
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  onPressed: _save,
+                  icon: const Icon(Icons.save_outlined),
+                  label: const Text('Сохранить'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: result == null ? null : _share,
+                  icon: const Icon(Icons.share_outlined),
+                  label: const Text('Поделиться'),
+                ),
+              ),
+              if (widget.sizes != null)
+                IconButton(
+                  onPressed: _saveAsSize,
+                  icon: const Icon(Icons.bookmark_add_outlined),
+                  tooltip: 'Сохранить размеры как типоразмер',
+                ),
+            ]),
+          ],
         ),
-        const SizedBox(height: 12),
-        ResultsView(
-          result: _result,
-          isCone: widget.mode.shape == FilterShape.cone,
-          isByArea: widget.mode.mode == CalcMode.byArea,
-        ),
-        const SizedBox(height: 12),
-        Row(children: [
-          Expanded(
-            child: FilledButton.tonalIcon(
-              onPressed: _save,
-              icon: const Icon(Icons.save_outlined),
-              label: const Text('Сохранить'),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: FilledButton.icon(
-              onPressed: _share,
-              icon: const Icon(Icons.share_outlined),
-              label: const Text('Поделиться'),
-            ),
-          ),
-          if (widget.sizes != null)
-            IconButton(
-              onPressed: _saveAsSize,
-              icon: const Icon(Icons.bookmark_add_outlined),
-              tooltip: 'Сохранить размеры как типоразмер',
-            ),
-        ]),
-      ],
-    );
+      ),
+      if (_anyFieldFocused) _doneBar(),
+    ]);
   }
 }
 
@@ -471,11 +843,22 @@ class _SizeNameDialogState extends State<_SizeNameDialog> {
   }
 }
 
+/// Числовое поле ввода (#28): строгий форматтер, кнопка очистки,
+/// подсказка — через ⓘ (bottom sheet), постоянного helperText нет.
 class _InputField extends StatelessWidget {
   final FieldDef field;
   final TextEditingController controller;
+  final FocusNode focusNode;
+  final TextInputAction textInputAction;
+  final String? errorText;
 
-  const _InputField({required this.field, required this.controller});
+  const _InputField({
+    required this.field,
+    required this.controller,
+    required this.focusNode,
+    required this.textInputAction,
+    this.errorText,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -483,17 +866,53 @@ class _InputField extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: 10),
       child: TextField(
         controller: controller,
+        focusNode: focusNode,
         keyboardType:
             const TextInputType.numberWithOptions(decimal: true, signed: false),
-        inputFormatters: [
-          FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
-        ],
+        inputFormatters: [kNumberInputFormatter],
+        textInputAction: textInputAction,
         decoration: InputDecoration(
           labelText: field.label,
           suffixText: field.unit == '—' ? null : field.unit,
-          helperText: field.hint,
-          helperMaxLines: 2,
+          errorText: errorText,
           isDense: true,
+          suffixIconConstraints:
+              const BoxConstraints(minWidth: 0, minHeight: 0),
+          suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
+            if (controller.text.isNotEmpty)
+              IconButton(
+                icon: const Icon(Icons.clear, size: 18),
+                tooltip: 'Очистить',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => controller.clear(),
+              ),
+            if (field.hint.isNotEmpty)
+              IconButton(
+                icon: const Icon(Icons.info_outline, size: 18),
+                tooltip: 'Подсказка',
+                visualDensity: VisualDensity.compact,
+                onPressed: () => showModalBottomSheet<void>(
+                  context: context,
+                  showDragHandle: true,
+                  builder: (ctx) => SafeArea(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(field.label,
+                              style:
+                                  Theme.of(ctx).textTheme.titleMedium),
+                          const SizedBox(height: 8),
+                          Text(field.hint),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ]),
         ),
       ),
     );

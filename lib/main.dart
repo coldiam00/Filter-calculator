@@ -123,6 +123,8 @@ class _HomeScreenState extends State<HomeScreen> {
           initialValues: _pendingValues.remove(i),
           constructionC: () => _settings.cFor(kModes[i].shape),
           sizes: _sizes,
+          materials: _materials,
+          dust: _dust,
         ),
       HistoryScreen(key: _historyKey, onOpen: _openFromHistory),
     ];
