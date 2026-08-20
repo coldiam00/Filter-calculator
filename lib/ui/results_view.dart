@@ -110,9 +110,16 @@ class ResultsView extends StatefulWidget {
 }
 
 class _ResultsViewState extends State<ResultsView> {
-  static const _green = Color(0xFF2E7D32);
-  static const _amber = Color(0xFFF9A825);
-  static const _red = Color(0xFFC62828);
+  /// Цвета статусов — адаптивные к теме (#37, WCAG AA ≥ 4.5:1).
+  /// Светлая тема (на белом): ok 5.1:1, warn 4.8:1, err 5.6:1.
+  /// Тёмная тема (на #121212): ok 9.3:1, warn 13.3:1, err 8.7:1.
+  bool get _isDark => Theme.of(context).brightness == Brightness.dark;
+  Color get _okColor =>
+      _isDark ? const Color(0xFF81C784) : const Color(0xFF2E7D32);
+  Color get _warnColor =>
+      _isDark ? const Color(0xFFFFD54F) : const Color(0xFF8D6E00);
+  Color get _errColor =>
+      _isDark ? const Color(0xFFEF9A9A) : const Color(0xFFC62828);
 
   bool _detailsExpanded = false;
 
@@ -143,9 +150,9 @@ class _ResultsViewState extends State<ResultsView> {
   }
 
   Color _severityColor(ChipSeverity s) => switch (s) {
-        ChipSeverity.ok => _green,
-        ChipSeverity.warning => _amber,
-        ChipSeverity.notApplicable => _red,
+        ChipSeverity.ok => _okColor,
+        ChipSeverity.warning => _warnColor,
+        ChipSeverity.notApplicable => _errColor,
       };
 
   @override
@@ -154,33 +161,34 @@ class _ResultsViewState extends State<ResultsView> {
 
     if (r.errors.isNotEmpty) {
       return Card(
-        color: _red.withValues(alpha: 0.08),
+        color: _errColor.withValues(alpha: 0.08),
         child: Padding(
           padding: const EdgeInsets.all(16),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(children: [
-                const Icon(Icons.error_outline, color: _red),
+                Icon(Icons.error_outline, color: _errColor),
                 const SizedBox(width: 8),
                 Text('Ошибка в исходных данных',
                     style: Theme.of(context)
                         .textTheme
                         .titleMedium
-                        ?.copyWith(color: _red)),
+                        ?.copyWith(color: _errColor)),
               ]),
               const SizedBox(height: 8),
               for (final e in r.errors)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
-                  child: Text(e, style: const TextStyle(color: _red)),
+                  child: Text(e, style: TextStyle(color: _errColor)),
                 ),
               if (r.warnings.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 for (final w in r.warnings)
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
-                    child: Text('⚠ $w', style: const TextStyle(color: _amber)),
+                    child:
+                        Text('⚠ $w', style: TextStyle(color: _warnColor)),
                   ),
               ],
             ],
@@ -226,12 +234,12 @@ class _ResultsViewState extends State<ResultsView> {
                       Padding(
                         padding: const EdgeInsets.only(top: 4),
                         child: Row(children: [
-                          const Icon(Icons.warning_amber,
-                              size: 16, color: _amber),
+                          Icon(Icons.warning_amber,
+                              size: 16, color: _warnColor),
                           const SizedBox(width: 6),
                           Expanded(
                               child: Text(w,
-                                  style: const TextStyle(color: _amber))),
+                                  style: TextStyle(color: _warnColor))),
                         ]),
                       ),
                   ],
@@ -408,8 +416,8 @@ class _ResultsViewState extends State<ResultsView> {
 
   Widget _details(CalcResult r) {
     final (pleatColor, pleatText) = switch (r.pleatStatus) {
-      PleatStatus.ok => (_green, 'ОК'),
-      PleatStatus.warning => (_red, 'Складки сомкнуты у сердцевины'),
+      PleatStatus.ok => (_okColor, 'ОК'),
+      PleatStatus.warning => (_errColor, 'Складки сомкнуты у сердцевины'),
       PleatStatus.unknown => (null, null),
     };
     // Группировка строк по смысловым блокам (#57): набор строк, подписи,
