@@ -116,13 +116,22 @@ class _ResultsViewState extends State<ResultsView> {
 
   bool _detailsExpanded = false;
 
+  /// Признак, что состояние детализации прочитано из SharedPreferences
+  /// (#66): ExpansionTile читает initiallyExpanded один раз при создании
+  /// State, а prefs приходят позже первого кадра — поэтому после загрузки
+  /// prefs тайл пересоздаётся (key ниже), и сохранённое значение применяется.
+  bool _detailsLoaded = false;
+
   @override
   void initState() {
     super.initState();
     SharedPreferences.getInstance().then((prefs) {
       final saved = prefs.getBool(kResultsDetailsExpandedKey);
-      if (saved != null && mounted) {
-        setState(() => _detailsExpanded = saved);
+      if (mounted) {
+        setState(() {
+          _detailsExpanded = saved ?? false;
+          _detailsLoaded = true;
+        });
       }
     });
   }
@@ -466,6 +475,8 @@ class _ResultsViewState extends State<ResultsView> {
       ),
     ];
     return ExpansionTile(
+      // Пересоздание State после чтения prefs — см. _detailsLoaded (#66).
+      key: ValueKey(_detailsLoaded),
       title: const Text('Промежуточные величины'),
       initiallyExpanded: _detailsExpanded,
       onExpansionChanged: _onDetailsChanged,
