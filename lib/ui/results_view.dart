@@ -403,50 +403,99 @@ class _ResultsViewState extends State<ResultsView> {
       PleatStatus.warning => (_red, 'Складки сомкнуты у сердцевины'),
       PleatStatus.unknown => (null, null),
     };
-    final rows = <_Row>[
-      _Row('Высота гофры (H)', fmt(r.pleatHeight), 'мм'),
-      if (widget.isCone) ...[
-        _Row('Образующая конуса (l)', fmt(r.coneSlant), 'мм'),
-        _Row('Средний диаметр (D_eff)', fmt(r.dEff), 'мм'),
-        _Row('Рабочая образующая (l_раб)', fmt(r.workingLength), 'мм'),
-      ] else
-        _Row('Рабочая высота полотна (L_раб)', fmt(r.workingLength), 'мм'),
-      _Row('Шаг гофры расчётный (W)', fmt(r.pitchCalc), 'мм'),
-      _Row('Число гофр (N)', r.pleatCount?.toString() ?? '—', 'шт',
-          note: 'Округлено вниз до целого'),
-      _Row('Шаг гофры фактический (W_факт)', fmt(r.pitchFact), 'мм'),
-      _Row('β фактический', fmt(r.betaFact), '—'),
-      _Row('Длина одной гофры (L_pleat)', fmt(r.pleatLength), 'мм'),
-      _Row('Общая длина гофры (L_total)', fmt(r.totalLength, 3), 'м'),
-      _Row(
-          widget.isByArea
-              ? 'Площадь фактическая (A_факт)'
-              : 'Площадь фильтрации (A)',
-          fmt(r.area, 3),
-          'м²'),
-      if (widget.isByArea)
-        _Row(
-            'Отклонение от цели',
-            r.areaDeviation == null
-                ? '—'
-                : (r.areaDeviation! * 100).toStringAsFixed(2),
-            '%',
-            note: 'Всегда ≤ 0 из-за округления N вниз'),
-      _Row('Эффективная площадь (A_eff)', fmt(r.areaEff, 3), 'м²'),
-      _Row('Требуемая площадь (A_треб)', fmt(r.areaRequired, 3), 'м²',
-          note: 'Для подбора переносите в обратный режим'),
-      _Row('Допустимый расход (Q_max)', fmt(r.flowMax, 1), 'м³/ч',
-          note: 'Сколько картридж потянет без перегруза'),
-      _Row('Масса полотна', fmt(r.mediaMass, 3), 'кг'),
-      _Row('Шаг у сердцевины (W_in)', fmt(r.pitchInner), 'мм',
-          valueColor: pleatColor, note: pleatText),
-      _Row('Мин. допустимый W_in (2t+g)', fmt(r.pitchInnerMin), 'мм'),
+    // Группировка строк по смысловым блокам (#57): набор строк, подписи,
+    // единицы, значения, примечания и цветовые статусы не меняются —
+    // только порядок и подзаголовки групп.
+    final groups = <(String, List<_Row>)>[
+      (
+        'Геометрия картриджа',
+        [
+          _Row('Высота гофры (H)', fmt(r.pleatHeight), 'мм'),
+          if (widget.isCone) ...[
+            _Row('Образующая конуса (l)', fmt(r.coneSlant), 'мм'),
+            _Row('Средний диаметр (D_eff)', fmt(r.dEff), 'мм'),
+            _Row('Рабочая образующая (l_раб)', fmt(r.workingLength), 'мм'),
+          ] else
+            _Row('Рабочая высота полотна (L_раб)', fmt(r.workingLength), 'мм'),
+          _Row('Длина одной гофры (L_pleat)', fmt(r.pleatLength), 'мм'),
+          _Row('Общая длина гофры (L_total)', fmt(r.totalLength, 3), 'м'),
+        ],
+      ),
+      (
+        'Шаг и число гофр',
+        [
+          _Row('Шаг гофры расчётный (W)', fmt(r.pitchCalc), 'мм'),
+          _Row('Число гофр (N)', r.pleatCount?.toString() ?? '—', 'шт',
+              note: 'Округлено вниз до целого'),
+          _Row('Шаг гофры фактический (W_факт)', fmt(r.pitchFact), 'мм'),
+          _Row('β фактический', fmt(r.betaFact), '—'),
+          _Row('Шаг у сердцевины (W_in)', fmt(r.pitchInner), 'мм',
+              valueColor: pleatColor, note: pleatText),
+          _Row('Мин. допустимый W_in (2t+g)', fmt(r.pitchInnerMin), 'мм'),
+        ],
+      ),
+      (
+        'Площади',
+        [
+          _Row(
+              widget.isByArea
+                  ? 'Площадь фактическая (A_факт)'
+                  : 'Площадь фильтрации (A)',
+              fmt(r.area, 3),
+              'м²'),
+          if (widget.isByArea)
+            _Row(
+                'Отклонение от цели',
+                r.areaDeviation == null
+                    ? '—'
+                    : (r.areaDeviation! * 100).toStringAsFixed(2),
+                '%',
+                note: 'Всегда ≤ 0 из-за округления N вниз'),
+          _Row('Эффективная площадь (A_eff)', fmt(r.areaEff, 3), 'м²'),
+          _Row('Требуемая площадь (A_треб)', fmt(r.areaRequired, 3), 'м²',
+              note: 'Для подбора переносите в обратный режим'),
+        ],
+      ),
+      (
+        'Эксплуатация',
+        [
+          _Row('Допустимый расход (Q_max)', fmt(r.flowMax, 1), 'м³/ч',
+              note: 'Сколько картридж потянет без перегруза'),
+          _Row('Масса полотна', fmt(r.mediaMass, 3), 'кг'),
+        ],
+      ),
     ];
     return ExpansionTile(
       title: const Text('Промежуточные величины'),
       initiallyExpanded: _detailsExpanded,
       onExpansionChanged: _onDetailsChanged,
-      children: [for (final row in rows) _ResultRow(row: row)],
+      children: [
+        for (final (title, rows) in groups) ...[
+          _GroupHeader(title),
+          for (final row in rows) _ResultRow(row: row),
+        ],
+      ],
+    );
+  }
+}
+
+/// Подзаголовок смысловой группы в детализации (#57):
+/// цвет из темы, без жёстких hex.
+class _GroupHeader extends StatelessWidget {
+  final String title;
+
+  const _GroupHeader(this.title);
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 2),
+      child: Text(
+        title,
+        style: theme.textTheme.labelLarge
+            ?.copyWith(color: theme.colorScheme.primary),
+      ),
     );
   }
 }
