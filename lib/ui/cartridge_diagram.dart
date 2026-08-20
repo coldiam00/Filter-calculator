@@ -7,7 +7,8 @@
 /// внутри коридора читаются (конус — конусом, глубокая гофра — глубокой).
 ///
 /// Чистая логика (тестируется без виджетов): [clampToCorridor],
-/// [sectionDimensions], [pleatDimensions], [errorDimensionKeys].
+/// [sectionDimensions], [pleatDimensions], [errorDimensionKeys],
+/// [sectionLabelRects], [pleatLabelRects] (#58).
 library;
 
 import 'package:flutter/material.dart';
@@ -232,7 +233,10 @@ class _SectionPainter extends CustomPainter {
     const labelW = 40.0; // место под вертикальный размер слева
     const dimPad = 20.0; // отступы горизонтальных размеров
     final top = 26.0; // место под верхний размер
-    final bottom = size.height - 30; // место под нижние размеры
+    // Место под нижние размеры (#58): ряд = 20 (линия) + ~16 (подпись 12пт).
+    // У конуса два ряда (D_низ и D_in_низ), у цилиндра один (D_out).
+    final bottom =
+        size.height - (shape == FilterShape.cylinder ? 44 : 68);
     final bodyH = bottom - top;
 
     final l = (values['height'] ?? 0).abs();
@@ -342,10 +346,12 @@ class _SectionPainter extends CustomPainter {
         Offset(cx + botW / 2, bottom + dimPad),
         Offset(cx - 16, bottom + dimPad + 3),
       );
+      // D_in_низ — вторым рядом ниже D_низ (#58): +24 к линии, чтобы
+      // линия не проходила сквозь подпись D_низ (ряд выше, 20+16).
       dims['dInBottom'] = (
-        Offset(cx - inW / 2, bottom + dimPad + 18),
-        Offset(cx + inW / 2, bottom + dimPad + 18),
-        Offset(cx - 22, bottom + dimPad + 21),
+        Offset(cx - inW / 2, bottom + dimPad + 24),
+        Offset(cx + inW / 2, bottom + dimPad + 24),
+        Offset(cx - 22, bottom + dimPad + 27),
       );
       return _SectionGeometry(
         outer: outer,
@@ -413,14 +419,47 @@ class _SectionPainter extends CustomPainter {
       }
     }
 
-    // Размерные линии.
+    // Размерные линии и подписи (#58: подписи измерены и зажаты в холст).
+    final labels = labelRects(size);
     for (final e in g.dims.entries) {
-      _drawDimension(canvas, e.key, e.value.$1, e.value.$2, e.value.$3);
+      _drawDimension(canvas, e.key, e.value.$1, e.value.$2);
+      labels[e.key]!.$1.paint(canvas, labels[e.key]!.$2.topLeft);
     }
   }
 
-  void _drawDimension(
-      Canvas canvas, String key, Offset a, Offset b, Offset labelAt) {
+  /// Подписи размеров: измеренный TextPainter и Rect, зажатый в холст
+  /// (#58): подпись целиком видима, не уезжает за край и под соседей.
+  Map<String, (TextPainter, Rect)> labelRects(Size size) {
+    final g = layout(size);
+    final result = <String, (TextPainter, Rect)>{};
+    for (final e in g.dims.entries) {
+      final state = _stateOf(e.key);
+      final color = switch (state) {
+        _DimState.error => scheme.error,
+        _DimState.focused => scheme.primary,
+        _DimState.normal => scheme.onSurfaceVariant,
+      };
+      final label = sectionDimensions(shape)
+          .firstWhere((d) => d.fieldKey == e.key)
+          .label;
+      final tp = TextPainter(
+        text: TextSpan(
+          text: label,
+          style: TextStyle(
+            color: color,
+            fontSize: 12,
+            fontWeight:
+                state == _DimState.normal ? FontWeight.normal : FontWeight.w700,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: size.width);
+      result[e.key] = (tp, _clampedToCanvas(e.value.$3, tp.size, size));
+    }
+    return result;
+  }
+
+  void _drawDimension(Canvas canvas, String key, Offset a, Offset b) {
     final state = _stateOf(key);
     final color = switch (state) {
       _DimState.error => scheme.error,
@@ -438,22 +477,6 @@ class _SectionPainter extends CustomPainter {
         : const Offset(0, 4);
     canvas.drawLine(a - perp, a + perp, paint);
     canvas.drawLine(b - perp, b + perp, paint);
-    final label = sectionDimensions(shape)
-        .firstWhere((d) => d.fieldKey == key)
-        .label;
-    final tp = TextPainter(
-      text: TextSpan(
-        text: label,
-        style: TextStyle(
-          color: color,
-          fontSize: 12,
-          fontWeight:
-              state == _DimState.normal ? FontWeight.normal : FontWeight.w700,
-        ),
-      ),
-      textDirection: TextDirection.ltr,
-    )..layout();
-    tp.paint(canvas, labelAt);
   }
 
   @override
@@ -463,6 +486,31 @@ class _SectionPainter extends CustomPainter {
       old.errorKeys != errorKeys ||
       old.scheme != scheme;
 }
+
+/// Rect подписи, зажатый в холст (#58): подпись целиком внутри.
+Rect _clampedToCanvas(Offset at, Size label, Size canvas) {
+  final maxX = (canvas.width - label.width).clamp(0.0, double.infinity);
+  final maxY = (canvas.height - label.height).clamp(0.0, double.infinity);
+  return Offset(at.dx.clamp(0.0, maxX), at.dy.clamp(0.0, maxY)) & label;
+}
+
+/// Rect-ы подписей размеров сечения (#58) — чистая геометрия для тестов:
+/// попарно не пересекаются и целиком лежат внутри холста [size].
+/// Цвета на геометрию не влияют, поэтому схема здесь — светлая по умолчанию.
+Map<String, Rect> sectionLabelRects({
+  required FilterShape shape,
+  required Map<String, double> values,
+  required Size size,
+  String? focusedKey,
+  Set<String> errorKeys = const {},
+}) =>
+    _SectionPainter(
+      scheme: const ColorScheme.light(),
+      shape: shape,
+      values: values,
+      focusedKey: focusedKey,
+      errorKeys: errorKeys,
+    ).labelRects(size).map((k, v) => MapEntry(k, v.$2));
 
 /// Фрагмент профиля гофры: треугольный профиль в развёртке (#30).
 /// Объясняет контроль смыкания складок: W_in у сердцевины против 2t+g.
@@ -483,8 +531,14 @@ class _PleatPainter extends CustomPainter {
   static const _topDimPad = 22.0;
 
   /// Раскладка гофры — единая для paint и хит-теста.
+  /// Нижний резерв (#58): ряд W_in (линия +8, подпись сбоку от неё),
+  /// ряд W_факт (линия +26, подпись +30..~46); при предупреждении
+  /// ядра — ещё строка пояснения (+50..~66). Раньше резерв был
+  /// фиксированным (78), и подписи уезжали за нижний край холста
+  /// и наезжали на строку предупреждения.
   ({
     Path path,
+    double bottom,
     Map<String, Rect> zones,
     Map<String, (Offset, Offset, Offset)> dims,
   }) layout(Size size) {
@@ -494,9 +548,10 @@ class _PleatPainter extends CustomPainter {
 
     // Пропорции: H/W клипится в коридор — глубокая гофра выглядит глубокой.
     final ratio = clampToCorridor(hVal / (wFact == 0 ? 1 : wFact));
-    final drawH = size.height - 78;
-    final pitchPx = drawH / ratio;
     final top = _topDimPad + 10;
+    final warning = result?.pleatStatus == PleatStatus.warning;
+    final drawH = size.height - top - (warning ? 70 : 50);
+    final pitchPx = drawH / ratio;
     final bottom = top + drawH;
 
     // Треугольный профиль: 4 гофры.
@@ -529,7 +584,8 @@ class _PleatPainter extends CustomPainter {
       'W_in': (
         Offset(valleyX - wInPx / 2, bottom + 8),
         Offset(valleyX + wInPx / 2, bottom + 8),
-        Offset(valleyX - 14, bottom + 44),
+        // Подпись справа от короткой линии (#58): нижний ряд занят W_факт.
+        Offset(valleyX + wInPx / 2 + 6, bottom + 4),
       ),
       't': (
         Offset(_left + pitchPx * 1.5 + 6, top + 10),
@@ -539,6 +595,7 @@ class _PleatPainter extends CustomPainter {
     };
     return (
       path: path,
+      bottom: bottom,
       zones: {
         for (final e in dims.entries)
           e.key: Rect.fromPoints(e.value.$1, e.value.$2).inflate(14),
@@ -568,6 +625,7 @@ class _PleatPainter extends CustomPainter {
     canvas.drawPath(g.path, profile);
 
     final warning = result?.pleatStatus == PleatStatus.warning;
+    final labels = labelRects(size);
     for (final e in g.dims.entries) {
       final isFocus = e.key == 't' && focusedKey == 'thickness';
       final isError = e.key == 'W_in' && warning;
@@ -585,20 +643,10 @@ class _PleatPainter extends CustomPainter {
           dir.dy.abs() > dir.dx.abs() ? const Offset(4, 0) : const Offset(0, 4);
       canvas.drawLine(e.value.$1 - perp, e.value.$1 + perp, paint);
       canvas.drawLine(e.value.$2 - perp, e.value.$2 + perp, paint);
-      final tp = TextPainter(
-        text: TextSpan(
-          text: e.key,
-          style: TextStyle(
-            color: color,
-            fontSize: 12,
-            fontWeight: (isFocus || isError) ? FontWeight.w700 : FontWeight.normal,
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      tp.paint(canvas, e.value.$3);
+      labels[e.key]!.$1.paint(canvas, labels[e.key]!.$2.topLeft);
     }
-    // Пояснение контроля смыкания при предупреждении ядра.
+    // Пояснение контроля смыкания при предупреждении ядра — своей
+    // строкой ниже подписей (#58): резерв учтён в layout.
     if (warning) {
       final tp = TextPainter(
         text: TextSpan(
@@ -607,8 +655,43 @@ class _PleatPainter extends CustomPainter {
         ),
         textDirection: TextDirection.ltr,
       )..layout(maxWidth: size.width - _left * 2);
-      tp.paint(canvas, Offset(_left, size.height - 14));
+      tp.paint(canvas, Offset(_left, g.bottom + 50));
     }
+  }
+
+  /// Подписи размеров гофры: измеренный TextPainter и Rect, зажатый
+  /// в холст (#58). W_факт центрируется по своей размерной линии.
+  Map<String, (TextPainter, Rect)> labelRects(Size size) {
+    final g = layout(size);
+    final warning = result?.pleatStatus == PleatStatus.warning;
+    final labels = <String, (TextPainter, Rect)>{};
+    for (final e in g.dims.entries) {
+      final isFocus = e.key == 't' && focusedKey == 'thickness';
+      final isError = e.key == 'W_in' && warning;
+      final color = isError
+          ? scheme.error
+          : isFocus
+              ? scheme.primary
+              : scheme.onSurfaceVariant;
+      final tp = TextPainter(
+        text: TextSpan(
+          text: e.key,
+          style: TextStyle(
+            color: color,
+            fontSize: 12,
+            fontWeight:
+                (isFocus || isError) ? FontWeight.w700 : FontWeight.normal,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: size.width);
+      final at = e.key == 'W_факт'
+          ? Offset((e.value.$1.dx + e.value.$2.dx) / 2 - tp.width / 2,
+              e.value.$3.dy)
+          : e.value.$3;
+      labels[e.key] = (tp, _clampedToCanvas(at, tp.size, size));
+    }
+    return labels;
   }
 
   @override
@@ -618,3 +701,19 @@ class _PleatPainter extends CustomPainter {
       old.focusedKey != focusedKey ||
       old.scheme != scheme;
 }
+
+/// Rect-ы подписей размеров гофры (#58) — чистая геометрия для тестов:
+/// попарно не пересекаются и целиком лежат внутри холста [size].
+/// Цвета на геометрию не влияют, поэтому схема здесь — светлая по умолчанию.
+Map<String, Rect> pleatLabelRects({
+  required Size size,
+  CalcResult? result,
+  double? thickness,
+  String? focusedKey,
+}) =>
+    _PleatPainter(
+      scheme: const ColorScheme.light(),
+      result: result,
+      thickness: thickness,
+      focusedKey: focusedKey,
+    ).labelRects(size).map((k, v) => MapEntry(k, v.$2));
