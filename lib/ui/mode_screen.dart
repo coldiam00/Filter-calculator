@@ -447,6 +447,44 @@ class _ModeScreenState extends State<ModeScreen>
     }
   }
 
+  /// Удалить выбранный типоразмер с подтверждением (#59).
+  /// Значения в полях формы не трогаем — пропадает только связь
+  /// с типоразмером (выбор сбрасывается в «не выбран»).
+  Future<void> _deleteSelectedSize() async {
+    final store = widget.sizes;
+    final s = _selectedSize;
+    if (store == null || s == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Удалить типоразмер «${s.name}»?'),
+        content: const Text('Действие необратимо.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Отмена'),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(
+                foregroundColor: Theme.of(ctx).colorScheme.error),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Удалить'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return; // отмена — ничего не удаляем
+    await store.remove(s.name);
+    setState(() => _selectedSizeName = null);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+            content: Text('Типоразмер «${s.name}» удалён'),
+            duration: const Duration(seconds: 2)),
+      );
+    }
+  }
+
   // --- Секции (#28) ---
 
   static const _geometryKeys = {
@@ -537,14 +575,25 @@ class _ModeScreenState extends State<ModeScreen>
             if (s != null) _applySize(s);
           },
         ),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            onPressed: _saveAsSize,
-            icon: const Icon(Icons.bookmark_add_outlined),
-            label: const Text('Сохранить текущие как типоразмер'),
+        Row(children: [
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: _saveAsSize,
+                icon: const Icon(Icons.bookmark_add_outlined),
+                label: const Text('Сохранить текущие как типоразмер'),
+              ),
+            ),
           ),
-        ),
+          // Удаление выбранного типоразмера (#59): активна только
+          // при выборе, с диалогом подтверждения.
+          IconButton(
+            tooltip: 'Удалить типоразмер',
+            onPressed: selected == null ? null : _deleteSelectedSize,
+            icon: const Icon(Icons.delete_outline),
+          ),
+        ]),
       ],
     );
   }
