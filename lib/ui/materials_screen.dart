@@ -1,8 +1,13 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../data/catalog_store.dart';
 import '../data/material.dart' as mat;
+import '../data/material_excel.dart';
 
 /// Экран справочника материалов: список с группировкой, поиск,
 /// фильтр по группе, сортировка, CRUD, экспорт/импорт JSON.
@@ -55,6 +60,136 @@ class _MaterialsScreenState extends State<MaterialsScreen> {
   Future<void> _export() async {
     final json = catalog.exportJson();
     await Share.share(json, subject: 'Справочник материалов (JSON)');
+  }
+
+  /// Экспорт всего справочника в .xlsx и шаринг файла (#62).
+  Future<void> _exportExcel() async {
+    try {
+      final bytes = exportMaterialsExcel(catalog.allItems);
+      final dir = await getTemporaryDirectory();
+      final file = File(
+          '${dir.path}/materials_${DateTime.now().millisecondsSinceEpoch}.xlsx');
+      await file.writeAsBytes(bytes);
+      await Share.shareXFiles([XFile(file.path)],
+          text: 'Справочник материалов (Excel)');
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Ошибка экспорта: $e')));
+      }
+    }
+  }
+
+  /// Импорт из .xlsx: выбор файла → разбор → предпросмотр → режим (#62).
+  Future<void> _importExcel() async {
+    final picked = await FilePicker.platform.pickFiles(
+      dialogTitle: 'Импорт справочника материалов',
+      type: FileType.custom,
+      allowedExtensions: ['xlsx'],
+      withData: true,
+    );
+    if (picked == null || picked.files.isEmpty || !mounted) return;
+    try {
+      final f = picked.files.first;
+      final bytes =
+          f.bytes ?? await File(f.path!).readAsBytes();
+      final preview = parseMaterialsExcel(bytes, catalog);
+      if (!mounted) return;
+      final mode = await _showImportPreview(preview);
+      if (mode == null || !mounted) return;
+      await applyMaterialsExcelImport(catalog, preview, mode);
+      if (mounted) {
+        final removed =
+            mode == MaterialImportMode.replace ? preview.removedOnReplace : 0;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('Импортировано: добавлено ${preview.added}, '
+                'обновлено ${preview.updated}'
+                '${removed > 0 ? ', удалено $removed' : ''}')));
+      }
+    } on FormatException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Ошибка импорта: ${e.message}')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Ошибка импорта: $e')));
+      }
+    }
+  }
+
+  /// Предпросмотр импорта: счётчики, ошибки строк, выбор режима.
+  /// Возвращает выбранный режим или null (отмена).
+  Future<MaterialImportMode?> _showImportPreview(
+      MaterialExcelPreview preview) async {
+    final mode = await showDialog<MaterialImportMode>(
+      context: context,
+      builder: (ctx) {
+        final errorColor = Theme.of(ctx).colorScheme.error;
+        return AlertDialog(
+          title: const Text('Импорт Excel: предпросмотр'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: ListView(shrinkWrap: true, children: [
+              Text('Прочитано строк: ${preview.totalRows}'),
+              Text('Добавится: ${preview.added}'),
+              Text('Обновится: ${preview.updated}'),
+              Text('Ошибок: ${preview.errors.length}',
+                  style: preview.errors.isEmpty
+                      ? null
+                      : TextStyle(color: errorColor)),
+              if (preview.errors.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                for (final e in preview.errors)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: Text('$e', style: TextStyle(color: errorColor)),
+                  ),
+              ],
+              if (preview.items.isEmpty) ...[
+                const SizedBox(height: 8),
+                Text('Нет валидных записей — применять нечего.',
+                    style: TextStyle(color: errorColor)),
+              ],
+            ]),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Отмена')),
+            if (preview.items.isNotEmpty) ...[
+              OutlinedButton(
+                  onPressed: () =>
+                      Navigator.pop(ctx, MaterialImportMode.replace),
+                  child: const Text('Заменить всё')),
+              FilledButton(
+                  onPressed: () => Navigator.pop(ctx, MaterialImportMode.merge),
+                  child: const Text('Объединить')),
+            ],
+          ],
+        );
+      },
+    );
+    if (mode != MaterialImportMode.replace || !mounted) return mode;
+    // «Заменить весь справочник» — явное подтверждение с числом удаляемых.
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Заменить весь справочник?'),
+        content: Text('Текущий справочник будет заменён содержимым файла. '
+            'Будут удалены ${preview.removedOnReplace} существующих записей.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Отмена')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Заменить')),
+        ],
+      ),
+    );
+    return confirmed == true ? MaterialImportMode.replace : null;
   }
 
   Future<void> _import() async {
@@ -140,6 +275,10 @@ class _MaterialsScreenState extends State<MaterialsScreen> {
                   _export();
                 case 'import':
                   _import();
+                case 'exportExcel':
+                  _exportExcel();
+                case 'importExcel':
+                  _importExcel();
                 case 'sort':
                   setState(() => _sortByGroup = !_sortByGroup);
               }
@@ -148,6 +287,10 @@ class _MaterialsScreenState extends State<MaterialsScreen> {
               const PopupMenuItem(value: 'export', child: Text('Экспорт JSON')),
               const PopupMenuItem(
                   value: 'import', child: Text('Импорт JSON (заменить)')),
+              const PopupMenuItem(
+                  value: 'exportExcel', child: Text('Экспорт Excel (.xlsx)')),
+              const PopupMenuItem(
+                  value: 'importExcel', child: Text('Импорт Excel (.xlsx)')),
               PopupMenuItem(
                   value: 'sort',
                   child: Text(_sortByGroup
