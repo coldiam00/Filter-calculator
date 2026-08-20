@@ -85,9 +85,8 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    // Детализация по умолчанию свёрнута — раскрываем как пользователь.
-    await tester.tap(find.text('Промежуточные величины'));
-    await tester.pumpAndSettle();
+    // С сохранённым prefs=true блок раскрывается сам при восстановлении
+    // состояния (#66) — тап не нужен (он бы свернул блок обратно).
     return tester
         .widgetList<Text>(find.descendant(
             of: find.byType(ExpansionTile), matching: find.byType(Text)))
