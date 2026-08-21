@@ -10,6 +10,7 @@ import 'data/cartridge_size.dart';
 import 'data/param_bus.dart';
 import 'data/settings_store.dart';
 import 'data/size_catalog.dart';
+import 'data/size_photo_store.dart';
 import 'ui/about_screen.dart';
 import 'ui/dust_screen.dart';
 import 'ui/fields.dart';
@@ -76,6 +77,9 @@ class _HomeScreenState extends State<HomeScreen> {
   /// Библиотека типоразмеров (#27): то же двухслойное хранилище.
   final CatalogStore<CartridgeSize> _sizes = createSizeCatalog();
 
+  /// Фото типоразмеров (#61).
+  final SizePhotoStore _sizePhotos = SizePhotoStore.production();
+
   @override
   void initState() {
     super.initState();
@@ -138,6 +142,7 @@ class _HomeScreenState extends State<HomeScreen> {
           initialSizeName: _pendingSizeNames.remove(i),
           constructionC: () => _settings.cFor(kModes[i].shape),
           sizes: _sizes,
+          sizePhotos: _sizePhotos,
           materials: _materials,
           dust: _dust,
         ),
