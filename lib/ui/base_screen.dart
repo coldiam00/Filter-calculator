@@ -1,0 +1,216 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+
+import '../data/catalog_store.dart';
+import '../data/product_card.dart';
+import '../data/size_photo_store.dart';
+import 'fields.dart';
+
+/// Экран «База» (#80): список карточек продукта с миниатюрами фото.
+/// Заменяет вкладку «История»: открытие карточки восстанавливает расчёт
+/// целиком, удаление — с подтверждением и чисткой файлов фото.
+class BaseScreen extends StatefulWidget {
+  final CatalogStore<ProductCard> cards;
+  final SizePhotoStore photos;
+
+  /// Открыть карточку в расчётном экране её режима.
+  final void Function(ProductCard card) onOpen;
+
+  const BaseScreen({
+    super.key,
+    required this.cards,
+    required this.photos,
+    required this.onOpen,
+  });
+
+  @override
+  State<BaseScreen> createState() => BaseScreenState();
+}
+
+class BaseScreenState extends State<BaseScreen> {
+  String _search = '';
+  static final _dateFmt = DateFormat('dd.MM.yyyy HH:mm');
+
+  @override
+  void initState() {
+    super.initState();
+    widget.cards.addListener(_onChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.cards.removeListener(_onChanged);
+    super.dispose();
+  }
+
+  void _onChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// Публичная перезагрузка — вызывается при открытии вкладки (#13).
+  void reload() => _onChanged();
+
+  /// Поиск по имени и комментарию — регистронезависимо (образец #29).
+  List<ProductCard> get _visible {
+    final q = _search.trim().toLowerCase();
+    if (q.isEmpty) return widget.cards.items;
+    return widget.cards.items
+        .where((c) =>
+            c.name.toLowerCase().contains(q) ||
+            (c.comment?.toLowerCase().contains(q) ?? false))
+        .toList();
+  }
+
+  /// Краткая сводка размеров (формат сводки истории).
+  String _summary(ProductCard c) {
+    String f(String key, String unit) {
+      final v = c.values[key];
+      return v == null
+          ? ''
+          : '${v.toStringAsFixed(v == v.roundToDouble() ? 0 : 1)} $unit';
+    }
+
+    final parts = <String>[
+      if (c.values.containsKey('height')) 'L ${f('height', 'мм')}',
+      if (c.values.containsKey('dOut')) '⌀ ${f('dOut', 'мм')}',
+      if (c.values.containsKey('dOutBottom'))
+        '⌀ ${f('dOutTop', '')}/${f('dOutBottom', 'мм')}',
+      if (c.values.containsKey('flow')) 'Q ${f('flow', 'м³/ч')}',
+    ];
+    return parts.join(' · ');
+  }
+
+  String _modeTitle(ProductCard c) =>
+      c.modeIndex >= 0 && c.modeIndex < kModes.length
+          ? kModes[c.modeIndex].shortTitle
+          : '—';
+
+  Future<void> _remove(ProductCard c) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Удалить карточку «${c.name}»?'),
+        content: const Text('Действие необратимо. Фото карточки удаляются.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Удалить'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    await widget.cards.remove(c.name);
+    await widget.photos.deleteAll(c.photos);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text('Карточка удалена'), duration: Duration(seconds: 1)),
+      );
+    }
+  }
+
+  /// Миниатюра первого фото карточки; без фото — плейсхолдер.
+  Widget _thumb(ProductCard c) {
+    const side = 56.0;
+    if (c.photos.isEmpty) {
+      return Container(
+        width: side,
+        height: side,
+        decoration: BoxDecoration(
+          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: const Icon(Icons.inventory_2_outlined),
+      );
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(8),
+      child: FutureBuilder<File>(
+        future: widget.photos.fileFor(c.photos.first),
+        builder: (ctx, snap) {
+          final f = snap.data;
+          if (f == null || !f.existsSync()) {
+            return Container(
+              width: side,
+              height: side,
+              color: Theme.of(ctx).colorScheme.surfaceContainerHighest,
+              child: const Icon(Icons.broken_image_outlined),
+            );
+          }
+          return Image.file(f,
+              width: side, height: side, fit: BoxFit.cover);
+        },
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.cards.isLoaded) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (widget.cards.items.isEmpty) {
+      return Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.inventory_2_outlined,
+              size: 64, color: Theme.of(context).hintColor),
+          const SizedBox(height: 12),
+          const Text('База пуста'),
+          const SizedBox(height: 4),
+          Text('Сохраняйте карточки кнопкой «Сохранить» на экране расчёта',
+              style: Theme.of(context).textTheme.bodySmall),
+        ]),
+      );
+    }
+    final items = _visible;
+    return Column(children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+        child: TextField(
+          decoration: const InputDecoration(
+            prefixIcon: Icon(Icons.search),
+            hintText: 'Поиск по имени или комментарию',
+            isDense: true,
+          ),
+          onChanged: (v) => setState(() => _search = v),
+        ),
+      ),
+      Expanded(
+        child: items.isEmpty
+            ? const Center(child: Text('Ничего не найдено'))
+            : ListView.builder(
+                padding: const EdgeInsets.all(12),
+                itemCount: items.length,
+                itemBuilder: (ctx, i) {
+                  final c = items[i];
+                  return Card(
+                    child: ListTile(
+                      leading: _thumb(c),
+                      title: Text(c.name),
+                      subtitle: Text(
+                          '${_modeTitle(c)} · ${_summary(c)} · '
+                          '${_dateFmt.format(c.createdAt)}'
+                          '${c.comment != null && c.comment!.isNotEmpty ? '\n${c.comment}' : ''}'),
+                      isThreeLine:
+                          c.comment != null && c.comment!.isNotEmpty,
+                      trailing: IconButton(
+                        icon: const Icon(Icons.delete_outline),
+                        tooltip: 'Удалить карточку',
+                        onPressed: () => _remove(c),
+                      ),
+                      onTap: () => widget.onOpen(c),
+                    ),
+                  );
+                },
+              ),
+      ),
+    ]);
+  }
+}
