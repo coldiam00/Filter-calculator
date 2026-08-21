@@ -8,8 +8,27 @@ library;
 
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
 import 'package:path_provider/path_provider.dart';
+
+/// Декод/ресайз/пережатие одного фото (#77). Top-level — выполняется
+/// в фоновом изоляте через [compute], чтобы декод кадров 12–50 Мп
+/// не блокировал UI-поток (ANR). Неподдерживаемый формат — FormatException.
+Uint8List encodeSizePhoto(Uint8List bytes) {
+  final decoded = img.decodeImage(bytes);
+  if (decoded == null) {
+    throw const FormatException('Не распознан формат изображения');
+  }
+  final resized = decoded.width > decoded.height
+      ? (decoded.width > SizePhotoStore.maxSide
+          ? img.copyResize(decoded, width: SizePhotoStore.maxSide)
+          : decoded)
+      : (decoded.height > SizePhotoStore.maxSide
+          ? img.copyResize(decoded, height: SizePhotoStore.maxSide)
+          : decoded);
+  return img.encodeJpg(resized, quality: SizePhotoStore.jpegQuality);
+}
 
 class SizePhotoStore {
   /// Длинная сторона после сжатия, px (обоснование — #61).
@@ -40,24 +59,15 @@ class SizePhotoStore {
       File('${(await _dir()).path}/$name');
 
   /// Копирует [sourcePath] в хранилище с пережатием; возвращает имя файла.
-  /// Неподдерживаемый формат источника — FormatException.
+  /// Обработка — в фоновом изоляте (#77). Неподдерживаемый формат
+  /// источника — FormatException.
   Future<String> add(String sourcePath) async {
     final bytes = await File(sourcePath).readAsBytes();
-    final decoded = img.decodeImage(bytes);
-    if (decoded == null) {
-      throw const FormatException('Не распознан формат изображения');
-    }
-    final resized = decoded.width > decoded.height
-        ? (decoded.width > maxSide
-            ? img.copyResize(decoded, width: maxSide)
-            : decoded)
-        : (decoded.height > maxSide
-            ? img.copyResize(decoded, height: maxSide)
-            : decoded);
+    final jpg = await compute(encodeSizePhoto, bytes);
     final name =
-        'ph_${DateTime.now().millisecondsSinceEpoch}_${resized.hashCode.abs() % 100000}.jpg';
+        'ph_${DateTime.now().millisecondsSinceEpoch}_${jpg.length % 100000}.jpg';
     final f = File('${(await _dir()).path}/$name');
-    await f.writeAsBytes(img.encodeJpg(resized, quality: jpegQuality));
+    await f.writeAsBytes(jpg);
     return name;
   }
 
