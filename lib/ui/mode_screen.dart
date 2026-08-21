@@ -661,7 +661,9 @@ class _ModeScreenState extends State<ModeScreen>
         subtitle: Text(summary, maxLines: 2, overflow: TextOverflow.ellipsis),
         initiallyExpanded: _expanded[key] ?? false,
         onExpansionChanged: (v) => setState(() => _expanded[key] = v),
-        childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+        // #76: верхний отступ > 0 — плавающий label первого поля
+        // отрисовывается выше кромки поля и при top=0 налезал на резюме.
+        childrenPadding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
         children: children,
       ),
     );
