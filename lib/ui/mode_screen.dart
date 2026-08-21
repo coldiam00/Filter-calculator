@@ -405,8 +405,11 @@ class _ModeScreenState extends State<ModeScreen>
   }
 
   /// Текущие размеры формы как [CartridgeSize] с именем [name]
-  /// (форма — по режиму вкладки).
-  CartridgeSize _sizeFromValues(String name) {
+  /// (форма — по режиму вкладки). [note]/[photos] — только при перезаписи
+  /// существующей записи (#78): размеры меняются, примечание и фото
+  /// сохраняются; при «сохранить как» запись новая — без них.
+  CartridgeSize _sizeFromValues(String name,
+      {String? note, List<String> photos = const []}) {
     final v = _values;
     double? val(String key) => v[key];
     return switch (widget.mode.shape) {
@@ -417,6 +420,8 @@ class _ModeScreenState extends State<ModeScreen>
           capsHeight: val('capsHeight') ?? 0,
           dOut: val('dOut'),
           dIn: val('dIn'),
+          note: note,
+          photos: photos,
         ),
       FilterShape.cone => CartridgeSize(
           name: name,
@@ -426,6 +431,8 @@ class _ModeScreenState extends State<ModeScreen>
           dOutTop: val('dOutTop'),
           dOutBottom: val('dOutBottom'),
           dInBottom: val('dInBottom'),
+          note: note,
+          photos: photos,
         ),
     };
   }
@@ -493,6 +500,7 @@ class _ModeScreenState extends State<ModeScreen>
       dOutBottom: s.dOutBottom,
       dInBottom: s.dInBottom,
       note: s.note,
+      photos: s.photos, // #78: переименование не трогает фото
     );
     final errors = validateCartridgeSize(renamed,
         nameTaken: (normalized) =>
@@ -522,7 +530,8 @@ class _ModeScreenState extends State<ModeScreen>
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Записать текущие размеры в «${s.name}»?'),
-        content: const Text('Сохранённые размеры типоразмера будут заменены.'),
+        content: const Text('Сохранённые размеры типоразмера будут заменены. '
+            'Фото и примечание сохранятся.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -536,7 +545,9 @@ class _ModeScreenState extends State<ModeScreen>
       ),
     );
     if (confirmed != true) return; // отмена
-    final size = _sizeFromValues(s.name);
+    // #78: перезапись меняет только размеры — примечание и фото записи
+    // переносятся из существующей.
+    final size = _sizeFromValues(s.name, note: s.note, photos: s.photos);
     final errors = validateCartridgeSize(size,
         nameTaken: (normalized) =>
             store.nameExists(normalized, except: s.name));
