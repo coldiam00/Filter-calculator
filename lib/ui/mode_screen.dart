@@ -89,6 +89,9 @@ class _ModeScreenState extends State<ModeScreen>
   /// Ключ поля в фокусе — размер на схеме подсвечивается (#30).
   String? _focusedKey;
 
+  /// Идёт добавление фото типоразмера (#77) — на ленте индикатор.
+  bool _addingPhoto = false;
+
   /// Константа C из открытой записи истории (#29): запись воспроизводится
   /// с C на момент расчёта, а не с текущей настройкой из #26.
   double? _constructionCOverride;
@@ -686,8 +689,9 @@ class _ModeScreenState extends State<ModeScreen>
                 child: _photoThumb(size, i),
               ),
             // Плитка «+» → выбор источника (камера/галерея).
+            // Во время добавления (#77) — заблокирована, рядом индикатор.
             InkWell(
-              onTap: () => _addPhoto(size),
+              onTap: _addingPhoto ? null : () => _addPhoto(size),
               borderRadius: BorderRadius.circular(8),
               child: Container(
                 width: 72,
@@ -701,6 +705,21 @@ class _ModeScreenState extends State<ModeScreen>
                     color: Theme.of(context).colorScheme.primary),
               ),
             ),
+            if (_addingPhoto)
+              const Padding(
+                padding: EdgeInsets.only(left: 8),
+                child: SizedBox(
+                  width: 72,
+                  height: 72,
+                  child: Center(
+                    child: SizedBox(
+                      width: 28,
+                      height: 28,
+                      child: CircularProgressIndicator(strokeWidth: 2.5),
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
       ),
@@ -758,12 +777,24 @@ class _ModeScreenState extends State<ModeScreen>
     );
     if (source == null) return;
     // Отказ в разрешении/отмена выбора → null, без краха (#61).
-    final picked = await picker.pickImage(source: source);
+    // #77: нативное сжатие ещё в пикере (константы SizePhotoStore, З2) —
+    // из галереи не приходит оригинал 12–50 Мп. Камера — та же цепочка.
+    final picked = await picker.pickImage(
+      source: source,
+      maxWidth: SizePhotoStore.maxSide.toDouble(),
+      maxHeight: SizePhotoStore.maxSide.toDouble(),
+      imageQuality: SizePhotoStore.jpegQuality,
+    );
     if (picked == null) return;
-    final name = await widget.sizePhotos!.add(picked.path);
-    await widget.sizes!
-        .update(size.name, size.withPhotos([...size.photos, name]));
-    // store.update дёргает слушателя → перестройка; setState не нужен.
+    setState(() => _addingPhoto = true); // #77: индикатор на ленте
+    try {
+      final name = await widget.sizePhotos!.add(picked.path);
+      await widget.sizes!
+          .update(size.name, size.withPhotos([...size.photos, name]));
+      // store.update дёргает слушателя → перестройка; setState не нужен.
+    } finally {
+      if (mounted) setState(() => _addingPhoto = false);
+    }
   }
 
   /// Полноэкранный просмотр с зумом/свайпом и удалением (#61).
