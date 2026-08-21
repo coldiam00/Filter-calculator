@@ -301,14 +301,23 @@ class _ResultsViewState extends State<ResultsView> {
     };
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Row(children: [
-        Text('Скорость фильтрации',
-            style: Theme.of(context).textTheme.labelLarge),
-        const Spacer(),
-        // Статус дублируется текстом, не только цветом.
-        Text('Скорость: $statusText',
-            style: TextStyle(
-                color: _severityColor(severity),
-                fontWeight: FontWeight.w600)),
+        // #56: заголовок занимает остаток строки и переносится,
+        // иначе на 360px/масштабе 1.3 пара «заголовок + статус» лезет
+        // за край (RenderFlex overflow).
+        Expanded(
+          child: Text('Скорость фильтрации',
+              style: Theme.of(context).textTheme.labelLarge),
+        ),
+        const SizedBox(width: 8),
+        // Статус дублируется текстом, не только цветом; на 360px/1.3
+        // переносится на вторую строку (#56).
+        Flexible(
+          child: Text('Скорость: $statusText',
+              textAlign: TextAlign.end,
+              style: TextStyle(
+                  color: _severityColor(severity),
+                  fontWeight: FontWeight.w600)),
+        ),
       ]),
       const SizedBox(height: 4),
       if (v != null && vAllowed != null) ...[
@@ -605,7 +614,12 @@ class _StatusChip extends StatelessWidget {
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         Icon(icon, size: 16, color: color),
         const SizedBox(width: 6),
-        Text(text, style: TextStyle(color: color, fontWeight: FontWeight.w600)),
+        // #56: длинная подпись («Сопротивление: выше допуска» и т.п.)
+        // переносится, а не вылезает за ширину Wrap.
+        Flexible(
+          child: Text(text,
+              style: TextStyle(color: color, fontWeight: FontWeight.w600)),
+        ),
       ]),
     );
   }

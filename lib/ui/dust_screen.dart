@@ -141,15 +141,20 @@ class _DustScreenState extends State<DustScreen> {
               ),
             ),
             const SizedBox(width: 8),
-            DropdownButton<String?>(
-              value: _characterFilter,
-              hint: const Text('Характер'),
-              items: [
-                const DropdownMenuItem(value: null, child: Text('Все')),
-                for (final c in characters)
-                  DropdownMenuItem(value: c, child: Text(c)),
-              ],
-              onChanged: (v) => setState(() => _characterFilter = v),
+            // #56: то же, что в справочнике материалов — длинный характер
+            // пыли в выбранном значении сокращается многоточием.
+            Expanded(
+              child: DropdownButton<String?>(
+                value: _characterFilter,
+                hint: const Text('Характер'),
+                isExpanded: true,
+                items: [
+                  const DropdownMenuItem(value: null, child: Text('Все')),
+                  for (final c in characters)
+                    DropdownMenuItem(value: c, child: Text(c)),
+                ],
+                onChanged: (v) => setState(() => _characterFilter = v),
+              ),
             ),
           ]),
         ),
