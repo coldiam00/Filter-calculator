@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 
 import '../data/cartridge_size.dart';
@@ -7,11 +10,13 @@ import '../data/dust.dart';
 import '../data/history_store.dart';
 import '../data/material.dart';
 import '../data/param_bus.dart';
+import '../data/size_photo_store.dart';
 import '../engine/calculator.dart';
 import '../share/report.dart';
 import 'cartridge_diagram.dart';
 import 'fields.dart';
 import 'results_view.dart';
+import 'size_photo_viewer.dart';
 
 /// Экран одного режима расчёта: сворачиваемые секции полей + живой
 /// результат (UI ввода 2.0, #28).
@@ -36,6 +41,9 @@ class ModeScreen extends StatefulWidget {
   /// Справочник пыли (#23); null — выбор типа пыли скрыт.
   final CatalogStore<DustType>? dust;
 
+  /// Файловое хранилище фото типоразмеров (#61); null — лента фото скрыта.
+  final SizePhotoStore? sizePhotos;
+
   const ModeScreen({
     super.key,
     required this.mode,
@@ -46,6 +54,7 @@ class ModeScreen extends StatefulWidget {
     this.sizes,
     this.materials,
     this.dust,
+    this.sizePhotos,
   });
 
   @override
@@ -574,6 +583,8 @@ class _ModeScreenState extends State<ModeScreen>
     );
     if (confirmed != true) return; // отмена — ничего не удаляем
     await store.remove(s.name);
+    // #61: файлы фото удаляются вместе с типоразмером.
+    await widget.sizePhotos?.deleteAll(s.photos);
     setState(() => _selectedSizeName = null);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -645,6 +656,121 @@ class _ModeScreenState extends State<ModeScreen>
     );
   }
 
+  // --- Фото типоразмера (#61) ---
+
+  /// Горизонтальная лента миниатюр + плитка «добавить» в конце.
+  Widget _photoStrip(CartridgeSize size) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: SizedBox(
+        height: 72,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          children: [
+            for (var i = 0; i < size.photos.length; i++)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: _photoThumb(size, i),
+              ),
+            // Плитка «+» → выбор источника (камера/галерея).
+            InkWell(
+              onTap: () => _addPhoto(size),
+              borderRadius: BorderRadius.circular(8),
+              child: Container(
+                width: 72,
+                height: 72,
+                decoration: BoxDecoration(
+                  border: Border.all(
+                      color: Theme.of(context).colorScheme.outline),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(Icons.add_a_photo_outlined,
+                    color: Theme.of(context).colorScheme.primary),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _photoThumb(CartridgeSize size, int index) {
+    final store = widget.sizePhotos!;
+    final name = size.photos[index];
+    return InkWell(
+      onTap: () => _openPhoto(size, index),
+      borderRadius: BorderRadius.circular(8),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: FutureBuilder<File>(
+          future: store.fileFor(name),
+          builder: (ctx, snap) {
+            final f = snap.data;
+            if (f == null || !f.existsSync()) {
+              return Container(
+                width: 72,
+                height: 72,
+                color: Theme.of(ctx).colorScheme.surfaceContainerHighest,
+                child: const Icon(Icons.broken_image_outlined),
+              );
+            }
+            return Image.file(f,
+                width: 72, height: 72, fit: BoxFit.cover);
+          },
+        ),
+      ),
+    );
+  }
+
+  /// BottomSheet выбора источника → съёмка/галерея → сохранение в
+  /// хранилище и запись имени файла в типоразмер.
+  Future<void> _addPhoto(CartridgeSize size) async {
+    final picker = ImagePicker();
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          ListTile(
+            leading: const Icon(Icons.photo_camera_outlined),
+            title: const Text('Снять на камеру'),
+            onTap: () => Navigator.pop(ctx, ImageSource.camera),
+          ),
+          ListTile(
+            leading: const Icon(Icons.photo_library_outlined),
+            title: const Text('Выбрать из галереи'),
+            onTap: () => Navigator.pop(ctx, ImageSource.gallery),
+          ),
+        ]),
+      ),
+    );
+    if (source == null) return;
+    // Отказ в разрешении/отмена выбора → null, без краха (#61).
+    final picked = await picker.pickImage(source: source);
+    if (picked == null) return;
+    final name = await widget.sizePhotos!.add(picked.path);
+    await widget.sizes!
+        .update(size.name, size.withPhotos([...size.photos, name]));
+    // store.update дёргает слушателя → перестройка; setState не нужен.
+  }
+
+  /// Полноэкранный просмотр с зумом/свайпом и удалением (#61).
+  Future<void> _openPhoto(CartridgeSize size, int index) async {
+    final store = widget.sizePhotos!;
+    final files = await Future.wait(size.photos.map(store.fileFor));
+    if (!mounted) return;
+    final deleted = await Navigator.of(context).push<int>(
+      MaterialPageRoute(
+        builder: (_) =>
+            SizePhotoViewer(files: files, initialIndex: index),
+      ),
+    );
+    if (deleted == null) return; // просмотр без удаления
+    final name = size.photos[deleted];
+    final rest = [...size.photos]..removeAt(deleted);
+    await widget.sizes!.update(size.name, size.withPhotos(rest));
+    await store.deleteAll([name]);
+  }
+
   Widget _sizesSection() {
     final sizes = _shapeSizes;
     final selected = _selectedSize;
@@ -704,6 +830,10 @@ class _ModeScreenState extends State<ModeScreen>
             icon: const Icon(Icons.delete_outline),
           ),
         ]),
+        // Лента фото изделия (#61): видна только при выбранном типоразмере
+        // и доступном фото-хранилище.
+        if (selected != null && widget.sizePhotos != null)
+          _photoStrip(selected),
       ],
     );
   }

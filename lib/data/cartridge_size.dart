@@ -27,6 +27,10 @@ class CartridgeSize {
 
   final String? note;
 
+  /// Имена файлов фотографий изделия (#61) — в директории приложения
+  /// `size_photos/`. Отсутствие поля в JSON (записи 2.0.0) = пустой список.
+  final List<String> photos;
+
   const CartridgeSize({
     required this.name,
     required this.shape,
@@ -38,7 +42,25 @@ class CartridgeSize {
     this.dOutBottom,
     this.dInBottom,
     this.note,
+    this.photos = const [],
   });
+
+  /// Копия с другим списком фото (#61). Название не `copyWith` сознательно:
+  /// существующие тесты валидации объявляют свое расширение `copyWith`
+  /// (sizes_catalog_test.dart), и инстанс-метод его бы перекрыл (З1).
+  CartridgeSize withPhotos(List<String> photos) => CartridgeSize(
+        name: name,
+        shape: shape,
+        height: height,
+        capsHeight: capsHeight,
+        dOut: dOut,
+        dIn: dIn,
+        dOutTop: dOutTop,
+        dOutBottom: dOutBottom,
+        dInBottom: dInBottom,
+        note: note,
+        photos: photos,
+      );
 
   factory CartridgeSize.fromJson(Map<String, dynamic> j) => CartridgeSize(
         name: j['name'] as String,
@@ -51,6 +73,7 @@ class CartridgeSize {
         dOutBottom: (j['dOutBottom'] as num?)?.toDouble(),
         dInBottom: (j['dInBottom'] as num?)?.toDouble(),
         note: j['note'] as String?,
+        photos: (j['photos'] as List?)?.cast<String>() ?? const [],
       );
 
   Map<String, dynamic> toJson() => {
@@ -64,6 +87,9 @@ class CartridgeSize {
         'dOutBottom': dOutBottom,
         'dInBottom': dInBottom,
         'note': note,
+        // Пустой список не пишем — JSON записей без фото остаётся
+        // байт-совместимым с форматом 2.0.0.
+        if (photos.isNotEmpty) 'photos': photos,
       };
 }
 

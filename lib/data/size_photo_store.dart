@@ -1,0 +1,73 @@
+/// Файловое хранилище фотографий типоразмеров (#61).
+///
+/// Фото живут в подпапке `size_photos/` документов приложения, в записях
+/// [CartridgeSize.photos] хранятся только имена файлов. При сохранении
+/// снимок ужимается: длинная сторона ≤ 1920px, JPEG ~80% — библиотека
+/// не раздувается. Всё локально, офлайн.
+library;
+
+import 'dart:io';
+
+import 'package:image/image.dart' as img;
+import 'package:path_provider/path_provider.dart';
+
+class SizePhotoStore {
+  /// Длинная сторона после сжатия, px (обоснование — #61).
+  static const maxSide = 1920;
+
+  /// Качество JPEG при пережатии.
+  static const jpegQuality = 80;
+
+  final Future<Directory> Function() _dirLoader;
+
+  SizePhotoStore({required Future<Directory> Function() dirLoader})
+      : _dirLoader = dirLoader;
+
+  /// Продакшн: `<документы приложения>/size_photos/`.
+  factory SizePhotoStore.production() => SizePhotoStore(
+        dirLoader: () async => Directory(
+            '${(await getApplicationDocumentsDirectory()).path}/size_photos'),
+      );
+
+  Future<Directory> _dir() async {
+    final d = await _dirLoader();
+    if (!d.existsSync()) d.createSync(recursive: true);
+    return d;
+  }
+
+  /// Файл миниатюры/просмотра по имени из [CartridgeSize.photos].
+  Future<File> fileFor(String name) async =>
+      File('${(await _dir()).path}/$name');
+
+  /// Копирует [sourcePath] в хранилище с пережатием; возвращает имя файла.
+  /// Неподдерживаемый формат источника — FormatException.
+  Future<String> add(String sourcePath) async {
+    final bytes = await File(sourcePath).readAsBytes();
+    final decoded = img.decodeImage(bytes);
+    if (decoded == null) {
+      throw const FormatException('Не распознан формат изображения');
+    }
+    final resized = decoded.width > decoded.height
+        ? (decoded.width > maxSide
+            ? img.copyResize(decoded, width: maxSide)
+            : decoded)
+        : (decoded.height > maxSide
+            ? img.copyResize(decoded, height: maxSide)
+            : decoded);
+    final name =
+        'ph_${DateTime.now().millisecondsSinceEpoch}_${resized.hashCode.abs() % 100000}.jpg';
+    final f = File('${(await _dir()).path}/$name');
+    await f.writeAsBytes(img.encodeJpg(resized, quality: jpegQuality));
+    return name;
+  }
+
+  /// Удаляет файлы по именам (удаление фото / типоразмера).
+  /// Отсутствующие файлы игнорируются.
+  Future<void> deleteAll(Iterable<String> names) async {
+    final dir = await _dir();
+    for (final n in names) {
+      final f = File('${dir.path}/$n');
+      if (f.existsSync()) await f.delete();
+    }
+  }
+}
