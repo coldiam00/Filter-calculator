@@ -39,14 +39,14 @@ void main() {
     test('запись 2.0.0 без поля photos читается с пустым списком', () {
       final j = size.toJson();
       expect(j.containsKey('photos'), isFalse); // формат не раздувается
-      final restored = CartridgeSize.fromJson(jsonDecode(jsonEncode(j)));
+      final restored = CartridgeSize.fromJson(jsonDecode(jsonEncode(j)) as Map<String, dynamic>);
       expect(restored.photos, isEmpty);
       expect(restored.name, 'ФВ-450');
     });
 
     test('photos переживают round-trip, когда есть', () {
       final s = size.withPhotos(['a.jpg', 'b.jpg']);
-      final restored = CartridgeSize.fromJson(jsonDecode(jsonEncode(s.toJson())));
+      final restored = CartridgeSize.fromJson(jsonDecode(jsonEncode(s.toJson())) as Map<String, dynamic>);
       expect(restored.photos, ['a.jpg', 'b.jpg']);
     });
   });
@@ -140,11 +140,10 @@ void main() {
         (tester) async {
       // Типоразмер с одним фото.
       final src = await jpegFixture(dir, 100, 80);
-      final name = await tester.runAsync(() async {
+      await tester.runAsync(() async {
         final n = await photos.add(src.path);
         await store.add(size.withPhotos([n]));
         await store.add(size.copyOf2());
-        return n;
       });
       await pumpScreen(tester);
       // Ничего не выбрано → ленты нет.
