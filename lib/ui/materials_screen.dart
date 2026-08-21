@@ -317,15 +317,21 @@ class _MaterialsScreenState extends State<MaterialsScreen> {
               ),
             ),
             const SizedBox(width: 8),
-            DropdownButton<String?>(
-              value: _groupFilter,
-              hint: const Text('Группа'),
-              items: [
-                const DropdownMenuItem(value: null, child: Text('Все')),
-                for (final g in groups)
-                  DropdownMenuItem(value: g, child: Text(g)),
-              ],
-              onChanged: (v) => setState(() => _groupFilter = v),
+            // #56: ширина кнопки ограничена остатком строки, длинный
+            // текст выбранного пункта сокращается многоточием (это подпись,
+            // не число); меню пунктов не затрагивается.
+            Expanded(
+              child: DropdownButton<String?>(
+                value: _groupFilter,
+                hint: const Text('Группа'),
+                isExpanded: true,
+                items: [
+                  const DropdownMenuItem(value: null, child: Text('Все')),
+                  for (final g in groups)
+                    DropdownMenuItem(value: g, child: Text(g)),
+                ],
+                onChanged: (v) => setState(() => _groupFilter = v),
+              ),
             ),
           ]),
         ),
