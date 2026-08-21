@@ -71,6 +71,25 @@ class SizePhotoStore {
     return name;
   }
 
+  /// Пакетное добавление (#79): файлы обрабатываются последовательно,
+  /// порядок результата = порядок [paths]; ошибка одного файла не роняет
+  /// остальные — он попадает в [SizePhotoAddReport.failed].
+  /// [onProgress] — после каждого файла: (обработано, всего).
+  Future<SizePhotoAddReport> addAll(List<String> paths,
+      {void Function(int done, int total)? onProgress}) async {
+    final added = <String>[];
+    final failed = <String, Object>{};
+    for (var i = 0; i < paths.length; i++) {
+      try {
+        added.add(await add(paths[i]));
+      } catch (e) {
+        failed[paths[i]] = e;
+      }
+      onProgress?.call(i + 1, paths.length);
+    }
+    return SizePhotoAddReport(added, failed);
+  }
+
   /// Удаляет файлы по именам (удаление фото / типоразмера).
   /// Отсутствующие файлы игнорируются.
   Future<void> deleteAll(Iterable<String> names) async {
@@ -80,4 +99,15 @@ class SizePhotoStore {
       if (f.existsSync()) await f.delete();
     }
   }
+}
+
+/// Итог пакетного добавления фото (#79).
+class SizePhotoAddReport {
+  /// Имена добавленных файлов — в порядке исходного списка.
+  final List<String> added;
+
+  /// Путь → ошибка для файлов, которые не удалось обработать.
+  final Map<String, Object> failed;
+
+  SizePhotoAddReport(this.added, this.failed);
 }

@@ -92,6 +92,10 @@ class _ModeScreenState extends State<ModeScreen>
   /// Идёт добавление фото типоразмера (#77) — на ленте индикатор.
   bool _addingPhoto = false;
 
+  /// Прогресс пакетного добавления (#79): «добавлено N из M».
+  int _photoAddDone = 0;
+  int _photoAddTotal = 0;
+
   /// Константа C из открытой записи истории (#29): запись воспроизводится
   /// с C на момент расчёта, а не с текущей настройкой из #26.
   double? _constructionCOverride;
@@ -706,16 +710,31 @@ class _ModeScreenState extends State<ModeScreen>
               ),
             ),
             if (_addingPhoto)
-              const Padding(
-                padding: EdgeInsets.only(left: 8),
+              Padding(
+                padding: const EdgeInsets.only(left: 8),
                 child: SizedBox(
                   width: 72,
                   height: 72,
                   child: Center(
-                    child: SizedBox(
-                      width: 28,
-                      height: 28,
-                      child: CircularProgressIndicator(strokeWidth: 2.5),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const SizedBox(
+                          width: 28,
+                          height: 28,
+                          child: CircularProgressIndicator(strokeWidth: 2.5),
+                        ),
+                        // #79: при пакетном добавлении — «N из M».
+                        if (_photoAddTotal > 1)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: Text(
+                              '$_photoAddDone из $_photoAddTotal',
+                              style:
+                                  Theme.of(context).textTheme.labelSmall,
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                 ),
@@ -776,22 +795,60 @@ class _ModeScreenState extends State<ModeScreen>
       ),
     );
     if (source == null) return;
-    // Отказ в разрешении/отмена выбора → null, без краха (#61).
-    // #77: нативное сжатие ещё в пикере (константы SizePhotoStore, З2) —
-    // из галереи не приходит оригинал 12–50 Мп. Камера — та же цепочка.
-    final picked = await picker.pickImage(
-      source: source,
-      maxWidth: SizePhotoStore.maxSide.toDouble(),
-      maxHeight: SizePhotoStore.maxSide.toDouble(),
-      imageQuality: SizePhotoStore.jpegQuality,
-    );
-    if (picked == null) return;
-    setState(() => _addingPhoto = true); // #77: индикатор на ленте
+    // Отказ в разрешении/отмена выбора → null/пусто, без краха (#61).
+    // #77: нативное сжатие ещё в пикере (константы SizePhotoStore, З2).
+    // #79: галерея — мультивыбор пачкой; камера остаётся одиночной.
+    setState(() {
+      _addingPhoto = true;
+      _photoAddDone = 0;
+      _photoAddTotal = 0;
+    });
     try {
-      final name = await widget.sizePhotos!.add(picked.path);
-      await widget.sizes!
-          .update(size.name, size.withPhotos([...size.photos, name]));
-      // store.update дёргает слушателя → перестройка; setState не нужен.
+      if (source == ImageSource.camera) {
+        final picked = await picker.pickImage(
+          source: source,
+          maxWidth: SizePhotoStore.maxSide.toDouble(),
+          maxHeight: SizePhotoStore.maxSide.toDouble(),
+          imageQuality: SizePhotoStore.jpegQuality,
+        );
+        if (picked == null) return;
+        final name = await widget.sizePhotos!.add(picked.path);
+        await widget.sizes!
+            .update(size.name, size.withPhotos([...size.photos, name]));
+        // store.update дёргает слушателя → перестройка; setState не нужен.
+        return;
+      }
+      final picked = await picker.pickMultiImage(
+        maxWidth: SizePhotoStore.maxSide.toDouble(),
+        maxHeight: SizePhotoStore.maxSide.toDouble(),
+        imageQuality: SizePhotoStore.jpegQuality,
+      );
+      if (picked.isEmpty) return;
+      if (mounted) setState(() => _photoAddTotal = picked.length);
+      final report = await widget.sizePhotos!.addAll(
+        [for (final f in picked) f.path],
+        onProgress: (done, total) {
+          if (mounted) setState(() => _photoAddDone = done);
+        },
+      );
+      if (report.added.isNotEmpty) {
+        await widget.sizes!.update(
+            size.name, size.withPhotos([...size.photos, ...report.added]));
+      }
+      // Сводка: «добавлено N», при частичных ошибках — «, пропущено K».
+      if (mounted) {
+        final skipped = report.failed.length;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(skipped == 0
+                ? 'Добавлено фото: ${report.added.length}'
+                : 'Добавлено фото: ${report.added.length}, '
+                    'пропущено: $skipped '
+                    '(${report.failed.values.join('; ')})'),
+            duration: const Duration(seconds: 3),
+          ),
+        );
+      }
     } finally {
       if (mounted) setState(() => _addingPhoto = false);
     }
