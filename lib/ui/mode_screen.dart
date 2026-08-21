@@ -860,7 +860,10 @@ class _ModeScreenState extends State<ModeScreen>
         );
         if (picked == null) return;
         final name = await photoStore.add(picked.path);
-        setState(() => _draftPhotos.add(name));
+        setState(() {
+          _draftPhotos.add(name);
+          _expanded['card'] = true; // лента черновика видна сразу (#80)
+        });
         return;
       }
       final picked = await picker.pickMultiImage(
@@ -877,7 +880,11 @@ class _ModeScreenState extends State<ModeScreen>
         },
       );
       if (report.added.isNotEmpty) {
-        setState(() => _draftPhotos.addAll(report.added));
+        setState(() {
+          _draftPhotos.addAll(report.added);
+          // Лента черновика видна сразу — секция разворачивается (#80).
+          _expanded['card'] = true;
+        });
       }
       // Сводка: «добавлено N», при частичных ошибках — «, пропущено K».
       if (mounted) {

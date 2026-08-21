@@ -166,3 +166,16 @@ ModeScreen зафиксированы в 6 тестовых файлах (таб
   (+ решение по стоп-финдингу №2);
 - отчёты (lib/share/) не трогаем — текст/PDF идентичны;
 - analyze — 0; весь оставшийся suite зелёный; CI PR зелёный до ревью.
+
+## 13. Решения координатора (2026-08-22, по стоп-финдингам)
+
+1. **Дефолт крышек:** fallback `buildInputs` НЕ трогаем (остаётся 35,
+   constant_c_test зелёный); меняются только `defaultValue` полей
+   `_capsHeightCyl`/`_capsHeightCone` → 30.
+2. **Типоразмерные виджет-тесты:** разрешено удаление 6 файлов
+   (`sizes_catalog_test.dart`, `sizes_edit_test.dart`,
+   `sizes_delete_test.dart`, `sizes_persist_photos_note_test.dart`,
+   `size_photos_test.dart`, `section_label_clip_test.dart`) — карточные
+   аналоги пишутся новыми файлами. Класс `CartridgeSize` и
+   `cartridge_size.dart` сохраняются (миграция читает старую модель).
+
