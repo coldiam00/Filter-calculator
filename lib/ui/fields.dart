@@ -177,14 +177,14 @@ const _capsHeightCyl = FieldDef(
   label: 'Высота крышек суммарная (h)',
   unit: 'мм',
   hint: 'Крышки + герметик сверху и снизу; уменьшает высоту полотна по оси',
-  defaultValue: 35,
+  defaultValue: 30, // решение заказчика (#80): было 35
 );
 const _capsHeightCone = FieldDef(
   key: 'capsHeight',
   label: 'Высота крышек суммарная (h)',
   unit: 'мм',
   hint: 'Крышки + герметик; уменьшает рабочую образующую',
-  defaultValue: 35,
+  defaultValue: 30, // решение заказчика (#80): было 35
 );
 const _kEff = FieldDef(
   key: 'kEff',

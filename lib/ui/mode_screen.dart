@@ -2,14 +2,12 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:intl/intl.dart';
 
-import '../data/cartridge_size.dart';
 import '../data/catalog_store.dart';
 import '../data/dust.dart';
-import '../data/history_store.dart';
 import '../data/material.dart';
 import '../data/param_bus.dart';
+import '../data/product_card.dart';
 import '../data/size_photo_store.dart';
 import '../engine/calculator.dart';
 import '../share/report.dart';
@@ -25,15 +23,15 @@ class ModeScreen extends StatefulWidget {
   final ParamBus bus;
   final Map<String, double>? initialValues;
 
-  /// Имя типоразмера из открытой записи истории (#29).
-  final String? initialSizeName;
+  /// Имя карточки из открытой записи «Базы» (#80).
+  final String? initialCardName;
 
   /// Константа конструкции C из настроек (#26) — геттер, чтобы
   /// перерасчёт брал актуальное значение. null → умолчание ядра.
   final double Function()? constructionC;
 
-  /// Библиотека типоразмеров (#27); null — секция типоразмера скрыта.
-  final CatalogStore<CartridgeSize>? sizes;
+  /// «База» карточек продукта (#80); null — секция карточки скрыта.
+  final CatalogStore<ProductCard>? cards;
 
   /// Справочник материалов (#22); null — выбор материала скрыт.
   final CatalogStore<FilterMaterial>? materials;
@@ -49,9 +47,9 @@ class ModeScreen extends StatefulWidget {
     required this.mode,
     required this.bus,
     this.initialValues,
-    this.initialSizeName,
+    this.initialCardName,
     this.constructionC,
-    this.sizes,
+    this.cards,
     this.materials,
     this.dust,
     this.sizePhotos,
@@ -65,7 +63,6 @@ class _ModeScreenState extends State<ModeScreen>
     with AutomaticKeepAliveClientMixin {
   final _controllers = <String, TextEditingController>{};
   final _focusNodes = <String, FocusNode>{};
-  final _store = HistoryStore();
 
   /// null — обязательные поля не заполнены, расчёт не выполняется.
   CalcResult? _result;
@@ -73,8 +70,13 @@ class _ModeScreenState extends State<ModeScreen>
   /// Флаг: текст контроллера меняется из шины, не писать обратно.
   bool _applyingFromBus = false;
 
-  /// Выбранный типоразмер (#27); ручная правка размеров → «(изменён)».
-  String? _selectedSizeName;
+  /// Выбранная карточка (#80); ручная правка → «(изменён)».
+  String? _selectedCardName;
+
+  /// Черновик фото (#80): добавлены, но карточка ещё не сохранена.
+  /// «Сохранить» закрепляет файлы за карточкой; «Новый расчёт» без
+  /// сохранения удаляет файлы-сироты.
+  List<String> _draftPhotos = [];
 
   /// Условия задачи (#28) — синхронизируются через шину.
   WorkMode _workMode = WorkMode.pulse;
@@ -96,13 +98,13 @@ class _ModeScreenState extends State<ModeScreen>
   int _photoAddDone = 0;
   int _photoAddTotal = 0;
 
-  /// Константа C из открытой записи истории (#29): запись воспроизводится
-  /// с C на момент расчёта, а не с текущей настройкой из #26.
+  /// Константа C из открытой карточки (#80): расчёт воспроизводится
+  /// с C на момент сохранения, а не с текущей настройкой из #26.
   double? _constructionCOverride;
 
   /// Состояние свёртки секций (по умолчанию: геометрия развёрнута).
   final Map<String, bool> _expanded = {
-    'sizes': false,
+    'card': false,
     'geometry': true,
     'pleat': false,
     'material': false,
@@ -116,9 +118,9 @@ class _ModeScreenState extends State<ModeScreen>
   void initState() {
     super.initState();
     _constructionCOverride = widget.initialValues?['constructionC'];
-    _selectedSizeName = widget.initialSizeName;
+    _selectedCardName = widget.initialCardName;
     for (final f in [...widget.mode.fields, kDpAllowedField]) {
-      // Приоритет: значение из истории > общая шина > дефолт.
+      // Приоритет: значение из карточки > общая шина > дефолт.
       final initial = widget.initialValues?[f.key] ??
           widget.bus.getNum(f.key) ??
           f.defaultValue;
@@ -149,7 +151,7 @@ class _ModeScreenState extends State<ModeScreen>
     if (m != null) _materialTApplied = m.t;
 
     widget.bus.addListener(_onBusChanged);
-    widget.sizes?.addListener(_onCatalogChanged);
+    widget.cards?.addListener(_onCatalogChanged);
     widget.materials?.addListener(_onCatalogChanged);
     widget.dust?.addListener(_onCatalogChanged);
     _recalc();
@@ -158,7 +160,7 @@ class _ModeScreenState extends State<ModeScreen>
   @override
   void dispose() {
     widget.bus.removeListener(_onBusChanged);
-    widget.sizes?.removeListener(_onCatalogChanged);
+    widget.cards?.removeListener(_onCatalogChanged);
     widget.materials?.removeListener(_onCatalogChanged);
     widget.dust?.removeListener(_onCatalogChanged);
     for (final c in _controllers.values) {
@@ -302,38 +304,42 @@ class _ModeScreenState extends State<ModeScreen>
     });
   }
 
+  /// «Сохранить» (#80): диалог (имя обязательно + комментарий
+  /// опционально) → новая карточка в «Базе». Черновые фото
+  /// закрепляются за карточкой.
   Future<void> _save() async {
-    final suggested =
-        '${widget.mode.shortTitle} · ${DateFormat('dd.MM.yy HH:mm').format(DateTime.now())}';
-    final name = await showDialog<String>(
+    final store = widget.cards;
+    if (store == null) return;
+    final result = await showDialog<({String name, String comment})>(
       context: context,
-      builder: (ctx) => _SaveDialog(suggested: suggested),
+      builder: (ctx) => const _SaveCardDialog(),
     );
-    if (name == null) return; // отмена
+    if (result == null) return; // отмена
 
-    // Снимок условий на момент расчёта (#29): запись воспроизводится
-    // независимо от последующих правок справочников и настроек.
-    await _store.add(HistoryEntry(
-      id: DateTime.now().millisecondsSinceEpoch.toString(),
-      createdAt: DateTime.now(),
-      name: name.trim(),
-      modeTitle: widget.mode.title,
-      modeIndex: kModes.indexOf(widget.mode),
-      values: _values,
-      material: _selectedMaterial?.snapshot() ?? kFactoryM704Snapshot,
-      dustType: _dustTypeName ?? 'Ручной ввод',
-      workMode: _workMode,
-      dpAllowed: _values['dpAllowed'] ?? 150,
-      gasTemperature: _values['gasTemperature'],
-      aggressive: _aggressive,
-      sizeName: _selectedSize?.name,
-      constructionC: _constructionCOverride ?? widget.constructionC?.call() ?? 135,
-    ));
+    final name = result.name.trim();
+    if (store.nameExists(normalizeEntryName(name))) {
+      if (mounted) _showCardError('Карточка с таким именем уже есть');
+      return; // дубль имени блокирует сохранение
+    }
+
+    // Снимок условий на момент сохранения (#29 → #80): карточка
+    // воспроизводится независимо от последующих правок справочников
+    // и настроек.
+    final card = _cardFromValues(
+      name,
+      comment: result.comment.isEmpty ? null : result.comment,
+      photos: _draftPhotos,
+    );
+    await store.add(card);
+    setState(() {
+      _selectedCardName = card.name;
+      _draftPhotos = []; // черновик закреплён за карточкой
+    });
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('Расчёт сохранён в историю'),
-            duration: Duration(seconds: 2)),
+        SnackBar(
+            content: Text('Карточка «${card.name}» сохранена в базу'),
+            duration: const Duration(seconds: 2)),
       );
     }
   }
@@ -351,7 +357,7 @@ class _ModeScreenState extends State<ModeScreen>
       dpAllowed: _values['dpAllowed'],
       gasTemperature: _values['gasTemperature'],
       aggressive: _aggressive,
-      sizeName: _selectedSize?.name,
+      sizeName: _selectedCard?.name,
       constructionC: _constructionCOverride ?? widget.constructionC?.call(),
     );
     final choice = await showModalBottomSheet<String>(
@@ -375,170 +381,164 @@ class _ModeScreenState extends State<ModeScreen>
     if (choice == 'pdf') await report.sharePdf();
   }
 
-  // --- Типоразмеры (#27) ---
+  // --- Карточки «Базы» (#80) ---
 
-  /// Типоразмеры формы текущего режима (конусные не показываются
+  /// Карточки формы текущего режима (конусные не показываются
   /// на цилиндрических вкладках и наоборот).
-  List<CartridgeSize> get _shapeSizes => widget.sizes == null
+  List<ProductCard> get _shapeCards => widget.cards == null
       ? const []
-      : widget.sizes!.items
-          .where((s) => s.shape == widget.mode.shape)
+      : widget.cards!.items
+          .where((c) =>
+              c.modeIndex >= 0 &&
+              c.modeIndex < kModes.length &&
+              kModes[c.modeIndex].shape == widget.mode.shape)
           .toList();
 
-  /// Выбранный типоразмер этой формы; null — не выбран / удалён из
-  /// библиотеки / не принадлежит форме режима.
-  CartridgeSize? get _selectedSize {
-    final name = _selectedSizeName;
+  /// Выбранная карточка этой формы; null — не выбрана / удалена из
+  /// базы / не принадлежит форме режима.
+  ProductCard? get _selectedCard {
+    final name = _selectedCardName;
     if (name == null) return null;
-    final s = widget.sizes?.find(name);
-    if (s == null || s.shape != widget.mode.shape) return null;
-    return s;
-  }
-
-  /// Маркер «(изменён)»: текущие размеры расходятся с выбранным
-  /// типоразмером. Правка не блокируется — только подпись.
-  bool get _selectedSizeModified {
-    final s = _selectedSize;
-    return s != null && !sizeMatchesValues(s, _values);
-  }
-
-  /// Подставить размеры типоразмера в поля (правка не блокируется).
-  void _applySize(CartridgeSize s) {
-    for (final e in sizeValues(s).entries) {
-      final c = _controllers[e.key];
-      if (c != null) c.text = _toText(e.value);
+    final c = widget.cards?.find(name);
+    if (c == null ||
+        c.modeIndex < 0 ||
+        c.modeIndex >= kModes.length ||
+        kModes[c.modeIndex].shape != widget.mode.shape) {
+      return null;
     }
-    setState(() => _selectedSizeName = s.name);
+    return c;
   }
 
-  /// Текущие размеры формы как [CartridgeSize] с именем [name]
-  /// (форма — по режиму вкладки). [note]/[photos] — только при перезаписи
-  /// существующей записи (#78): размеры меняются, примечание и фото
-  /// сохраняются; при «сохранить как» запись новая — без них.
-  CartridgeSize _sizeFromValues(String name,
-      {String? note, List<String> photos = const []}) {
-    final v = _values;
-    double? val(String key) => v[key];
-    return switch (widget.mode.shape) {
-      FilterShape.cylinder => CartridgeSize(
-          name: name,
-          shape: widget.mode.shape,
-          height: val('height') ?? 0,
-          capsHeight: val('capsHeight') ?? 0,
-          dOut: val('dOut'),
-          dIn: val('dIn'),
-          note: note,
-          photos: photos,
-        ),
-      FilterShape.cone => CartridgeSize(
-          name: name,
-          shape: widget.mode.shape,
-          height: val('height') ?? 0,
-          capsHeight: val('capsHeight') ?? 0,
-          dOutTop: val('dOutTop'),
-          dOutBottom: val('dOutBottom'),
-          dInBottom: val('dInBottom'),
-          note: note,
-          photos: photos,
-        ),
-    };
+  /// Маркер «(изменён)»: текущие значения расходятся с выбранной
+  /// карточкой. Правка не блокируется — только подпись.
+  bool get _selectedCardModified {
+    final c = _selectedCard;
+    if (c == null) return false;
+    for (final e in c.values.entries) {
+      if (_values[e.key] != e.value) return true;
+    }
+    return false;
   }
 
-  /// Показать ошибки валидации типоразмера.
-  void _showSizeErrors(List<String> errors) {
+  /// Открыть карточку: расчёт восстанавливается целиком (#80) —
+  /// значения в поля, условия в состояние экрана и шину.
+  void _applyCard(ProductCard c) {
+    final open = cardValuesForOpen(c);
+    _applyingFromBus = true;
+    try {
+      for (final e in open.entries) {
+        final ctrl = _controllers[e.key];
+        if (ctrl != null) ctrl.text = _toText(e.value);
+      }
+      _workMode = c.workMode;
+      _dustTypeName = c.dustType == 'Ручной ввод' ? null : c.dustType;
+      _aggressive = c.aggressive;
+      _constructionCOverride = c.constructionC;
+      _materialName = c.material.name;
+      final m = _selectedMaterial;
+      if (m != null) {
+        _materialTApplied = m.t;
+        _controllers['thickness']?.text = _toText(m.t);
+      }
+    } finally {
+      _applyingFromBus = false;
+    }
+    // Условия — в шину (как при открытии из истории, #29): подхватят
+    // остальные вкладки.
+    widget.bus.updateAll(open, this);
+    widget.bus.update('material', c.material.name, this);
+    widget.bus.update('workMode', c.workMode, this);
+    widget.bus.update('aggressive', c.aggressive, this);
+    final dust = _dustTypeName;
+    if (dust != null) widget.bus.update('dustType', dust, this);
+    setState(() => _selectedCardName = c.name);
+    _recalc();
+  }
+
+  /// Текущее состояние формы как [ProductCard] с именем [name]
+  /// (вкладка режима — текущая). [comment]/[photos] — при перезаписи
+  /// берутся из существующей карточки (#78 → #80): значения и условия
+  /// меняются, комментарий и фото сохраняются.
+  ProductCard _cardFromValues(String name,
+      {String? comment,
+      List<String> photos = const [],
+      DateTime? createdAt}) {
+    return ProductCard(
+      name: name,
+      modeIndex: kModes.indexOf(widget.mode),
+      values: _values,
+      material: _selectedMaterial?.snapshot() ?? kFactoryM704Snapshot,
+      dustType: _dustTypeName ?? 'Ручной ввод',
+      workMode: _workMode,
+      dpAllowed: _values['dpAllowed'] ?? 150,
+      gasTemperature: _values['gasTemperature'],
+      aggressive: _aggressive,
+      constructionC:
+          _constructionCOverride ?? widget.constructionC?.call() ?? 135,
+      photos: photos,
+      comment: comment,
+      createdAt: createdAt,
+    );
+  }
+
+  /// Показать ошибку сохранения карточки.
+  void _showCardError(String error) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(errors.join('\n'))),
+      SnackBar(content: Text(error)),
     );
   }
 
-  /// Сохранить текущие размеры как типоразмер (диалог имени).
-  Future<void> _saveAsSize() async {
-    final store = widget.sizes;
-    if (store == null) return;
-    final name = await showDialog<String>(
-      context: context,
-      builder: (ctx) => const _SizeNameDialog(),
-    );
-    if (name == null) return; // отмена
-
-    final size = _sizeFromValues(name.trim());
-    final errors = validateCartridgeSize(size,
-        nameTaken: (normalized) => store.nameExists(normalized));
-    if (errors.isNotEmpty) {
-      if (mounted) _showSizeErrors(errors);
-      return; // жёсткая валидация блокирует сохранение
-    }
-    await store.add(size);
-    setState(() => _selectedSizeName = size.name);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text('Типоразмер «${size.name}» сохранён'),
-            duration: const Duration(seconds: 2)),
-      );
-    }
-  }
-
-  /// Переименовать выбранный типоразмер (#60): диалог с текущим именем,
-  /// валидация непустого уникального имени; выбор сохраняется за
-  /// переименованной записью.
-  Future<void> _renameSelectedSize() async {
-    final store = widget.sizes;
-    final s = _selectedSize;
-    if (store == null || s == null) return;
+  /// Переименовать выбранную карточку (#60 → #80): диалог с текущим
+  /// именем; выбор сохраняется за переименованной записью. Фото и
+  /// комментарий не трогаются (#78, copyWith).
+  Future<void> _renameSelectedCard() async {
+    final store = widget.cards;
+    final c = _selectedCard;
+    if (store == null || c == null) return;
     final name = await showDialog<String>(
       context: context,
       builder: (ctx) => _SizeNameDialog(
-        title: 'Переименовать типоразмер',
-        initialValue: s.name,
+        title: 'Переименовать карточку',
+        initialValue: c.name,
         confirmLabel: 'Переименовать',
-        helperText: 'Размеры записи не изменятся — только название',
+        helperText: 'Данные карточки не изменятся — только название',
       ),
     );
     if (name == null) return; // отмена
-    final renamed = CartridgeSize(
-      name: name.trim(),
-      shape: s.shape,
-      height: s.height,
-      capsHeight: s.capsHeight,
-      dOut: s.dOut,
-      dIn: s.dIn,
-      dOutTop: s.dOutTop,
-      dOutBottom: s.dOutBottom,
-      dInBottom: s.dInBottom,
-      note: s.note,
-      photos: s.photos, // #78: переименование не трогает фото
-    );
-    final errors = validateCartridgeSize(renamed,
-        nameTaken: (normalized) =>
-            store.nameExists(normalized, except: s.name));
-    if (errors.isNotEmpty) {
-      if (mounted) _showSizeErrors(errors);
-      return; // конфликт имён / пустое имя — блокируем
+    final renamed = c.copyWith(name: name.trim());
+    if (normalizeEntryName(renamed.name).isEmpty) {
+      if (mounted) _showCardError('Пустое название');
+      return;
     }
-    await store.update(s.name, renamed);
-    setState(() => _selectedSizeName = renamed.name);
+    if (store.nameExists(normalizeEntryName(renamed.name), except: c.name)) {
+      if (mounted) _showCardError('Карточка с таким именем уже есть');
+      return; // конфликт имён — блокируем
+    }
+    await store.update(c.name, renamed);
+    setState(() => _selectedCardName = renamed.name);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-            content: Text('Типоразмер переименован в «${renamed.name}»'),
+            content: Text('Карточка переименована в «${renamed.name}»'),
             duration: const Duration(seconds: 2)),
       );
     }
   }
 
-  /// Перезаписать выбранный типоразмер текущими размерами формы (#60),
-  /// с подтверждением. После перезаписи маркер «(изменён)» снимается.
-  Future<void> _updateSelectedSizeFromFields() async {
-    final store = widget.sizes;
-    final s = _selectedSize;
-    if (store == null || s == null) return;
+  /// Перезаписать выбранную карточку текущим состоянием формы (#60 →
+  /// #80), с подтверждением. Фото и комментарий сохраняются (#78),
+  /// черновые фото закрепляются за карточкой.
+  Future<void> _updateSelectedCardFromFields() async {
+    final store = widget.cards;
+    final c = _selectedCard;
+    if (store == null || c == null) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('Записать текущие размеры в «${s.name}»?'),
-        content: const Text('Сохранённые размеры типоразмера будут заменены. '
-            'Фото и примечание сохранятся.'),
+        title: Text('Записать текущие данные в «${c.name}»?'),
+        content: const Text(
+            'Сохранённые размеры и условия карточки будут заменены. '
+            'Фото и комментарий сохранятся.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -552,39 +552,33 @@ class _ModeScreenState extends State<ModeScreen>
       ),
     );
     if (confirmed != true) return; // отмена
-    // #78: перезапись меняет только размеры — примечание и фото записи
-    // переносятся из существующей.
-    final size = _sizeFromValues(s.name, note: s.note, photos: s.photos);
-    final errors = validateCartridgeSize(size,
-        nameTaken: (normalized) =>
-            store.nameExists(normalized, except: s.name));
-    if (errors.isNotEmpty) {
-      if (mounted) _showSizeErrors(errors);
-      return;
-    }
-    await store.update(s.name, size);
-    setState(() {}); // маркер «(изменён)» пересчитается и снимется
+    final card = _cardFromValues(c.name,
+        comment: c.comment,
+        photos: [...c.photos, ..._draftPhotos],
+        createdAt: c.createdAt);
+    await store.update(c.name, card);
+    setState(() => _draftPhotos = []); // черновик закреплён за карточкой
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-            content: Text('Типоразмер «${s.name}» обновлён'),
+            content: Text('Карточка «${c.name}» обновлена'),
             duration: const Duration(seconds: 2)),
       );
     }
   }
 
-  /// Удалить выбранный типоразмер с подтверждением (#59).
+  /// Удалить выбранную карточку с подтверждением (#59 → #80).
   /// Значения в полях формы не трогаем — пропадает только связь
-  /// с типоразмером (выбор сбрасывается в «не выбран»).
-  Future<void> _deleteSelectedSize() async {
-    final store = widget.sizes;
-    final s = _selectedSize;
-    if (store == null || s == null) return;
+  /// с карточкой (выбор сбрасывается в «не выбрана»).
+  Future<void> _deleteSelectedCard() async {
+    final store = widget.cards;
+    final c = _selectedCard;
+    if (store == null || c == null) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('Удалить типоразмер «${s.name}»?'),
-        content: const Text('Действие необратимо.'),
+        title: Text('Удалить карточку «${c.name}»?'),
+        content: const Text('Действие необратимо. Фото карточки удаляются.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -600,16 +594,63 @@ class _ModeScreenState extends State<ModeScreen>
       ),
     );
     if (confirmed != true) return; // отмена — ничего не удаляем
-    await store.remove(s.name);
-    // #61: файлы фото удаляются вместе с типоразмером.
-    await widget.sizePhotos?.deleteAll(s.photos);
-    setState(() => _selectedSizeName = null);
+    await store.remove(c.name);
+    // Файлы фото удаляются вместе с карточкой (#61).
+    await widget.sizePhotos?.deleteAll(c.photos);
+    setState(() => _selectedCardName = null);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-            content: Text('Типоразмер «${s.name}» удалён'),
+            content: Text('Карточка «${c.name}» удалена'),
             duration: const Duration(seconds: 2)),
       );
+    }
+  }
+
+  /// «Новый расчёт» (#80): сброс всех параметров к дефолтам режима.
+  /// Черновые фото без сохранения — файлы-сироты подчищаются.
+  Future<void> _newCalculation() async {
+    final hasDraft = _draftPhotos.isNotEmpty;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Начать новый расчёт?'),
+        content: Text(
+            'Все параметры будут сброшены к значениям по умолчанию.'
+            '${hasDraft ? ' Несохранённые фото будут удалены.' : ''}'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Новый расчёт'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    final orphans = _draftPhotos;
+    setState(() {
+      for (final f in [...widget.mode.fields, kDpAllowedField]) {
+        _controllers[f.key]?.text = _toText(f.defaultValue);
+      }
+      _controllers['gasTemperature']?.text = '';
+      _workMode = WorkMode.pulse;
+      _dustTypeName = null;
+      _materialName = null;
+      _materialTApplied = null;
+      _aggressive = false;
+      _constructionCOverride = null;
+      _selectedCardName = null;
+      _draftPhotos = [];
+    });
+    // Непустые условия — в шину (остальные вкладки подхватят).
+    widget.bus.update('workMode', WorkMode.pulse, this);
+    widget.bus.update('aggressive', false, this);
+    if (orphans.isNotEmpty) {
+      await widget.sizePhotos?.deleteAll(orphans);
     }
   }
 
@@ -676,10 +717,15 @@ class _ModeScreenState extends State<ModeScreen>
     );
   }
 
-  // --- Фото типоразмера (#61) ---
+  // --- Фото изделия (#61 → #80) ---
+
+  /// Все фото рабочего набора: фото открытой карточки + черновик.
+  List<String> get _allPhotos =>
+      [...?_selectedCard?.photos, ..._draftPhotos];
 
   /// Горизонтальная лента миниатюр + плитка «добавить» в конце.
-  Widget _photoStrip(CartridgeSize size) {
+  Widget _photoStrip() {
+    final photos = _allPhotos;
     return Padding(
       padding: const EdgeInsets.only(top: 8),
       child: SizedBox(
@@ -687,15 +733,15 @@ class _ModeScreenState extends State<ModeScreen>
         child: ListView(
           scrollDirection: Axis.horizontal,
           children: [
-            for (var i = 0; i < size.photos.length; i++)
+            for (var i = 0; i < photos.length; i++)
               Padding(
                 padding: const EdgeInsets.only(right: 8),
-                child: _photoThumb(size, i),
+                child: _photoThumb(photos[i], i),
               ),
             // Плитка «+» → выбор источника (камера/галерея).
             // Во время добавления (#77) — заблокирована, рядом индикатор.
             InkWell(
-              onTap: _addingPhoto ? null : () => _addPhoto(size),
+              onTap: _addingPhoto ? null : _addPhoto,
               borderRadius: BorderRadius.circular(8),
               child: Container(
                 width: 72,
@@ -745,11 +791,10 @@ class _ModeScreenState extends State<ModeScreen>
     );
   }
 
-  Widget _photoThumb(CartridgeSize size, int index) {
+  Widget _photoThumb(String name, int index) {
     final store = widget.sizePhotos!;
-    final name = size.photos[index];
     return InkWell(
-      onTap: () => _openPhoto(size, index),
+      onTap: () => _openPhoto(index),
       borderRadius: BorderRadius.circular(8),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(8),
@@ -773,9 +818,11 @@ class _ModeScreenState extends State<ModeScreen>
     );
   }
 
-  /// BottomSheet выбора источника → съёмка/галерея → сохранение в
-  /// хранилище и запись имени файла в типоразмер.
-  Future<void> _addPhoto(CartridgeSize size) async {
+  /// BottomSheet выбора источника → съёмка/галерея → файл в хранилище,
+  /// имя — в черновик (#80): закрепление за карточкой — при «Сохранить».
+  Future<void> _addPhoto() async {
+    final photoStore = widget.sizePhotos;
+    if (photoStore == null) return;
     final picker = ImagePicker();
     final source = await showModalBottomSheet<ImageSource>(
       context: context,
@@ -812,10 +859,11 @@ class _ModeScreenState extends State<ModeScreen>
           imageQuality: SizePhotoStore.jpegQuality,
         );
         if (picked == null) return;
-        final name = await widget.sizePhotos!.add(picked.path);
-        await widget.sizes!
-            .update(size.name, size.withPhotos([...size.photos, name]));
-        // store.update дёргает слушателя → перестройка; setState не нужен.
+        final name = await photoStore.add(picked.path);
+        setState(() {
+          _draftPhotos.add(name);
+          _expanded['card'] = true; // лента черновика видна сразу (#80)
+        });
         return;
       }
       final picked = await picker.pickMultiImage(
@@ -825,15 +873,18 @@ class _ModeScreenState extends State<ModeScreen>
       );
       if (picked.isEmpty) return;
       if (mounted) setState(() => _photoAddTotal = picked.length);
-      final report = await widget.sizePhotos!.addAll(
+      final report = await photoStore.addAll(
         [for (final f in picked) f.path],
         onProgress: (done, total) {
           if (mounted) setState(() => _photoAddDone = done);
         },
       );
       if (report.added.isNotEmpty) {
-        await widget.sizes!.update(
-            size.name, size.withPhotos([...size.photos, ...report.added]));
+        setState(() {
+          _draftPhotos.addAll(report.added);
+          // Лента черновика видна сразу — секция разворачивается (#80).
+          _expanded['card'] = true;
+        });
       }
       // Сводка: «добавлено N», при частичных ошибках — «, пропущено K».
       if (mounted) {
@@ -855,9 +906,13 @@ class _ModeScreenState extends State<ModeScreen>
   }
 
   /// Полноэкранный просмотр с зумом/свайпом и удалением (#61).
-  Future<void> _openPhoto(CartridgeSize size, int index) async {
+  /// Удаление фото карточки — сразу (обновление карточки + файл);
+  /// удаление чернового — из черновика + файл (#80).
+  Future<void> _openPhoto(int index) async {
     final store = widget.sizePhotos!;
-    final files = await Future.wait(size.photos.map(store.fileFor));
+    final card = _selectedCard;
+    final photos = _allPhotos;
+    final files = await Future.wait(photos.map(store.fileFor));
     if (!mounted) return;
     final deleted = await Navigator.of(context).push<int>(
       MaterialPageRoute(
@@ -866,75 +921,73 @@ class _ModeScreenState extends State<ModeScreen>
       ),
     );
     if (deleted == null) return; // просмотр без удаления
-    final name = size.photos[deleted];
-    final rest = [...size.photos]..removeAt(deleted);
-    await widget.sizes!.update(size.name, size.withPhotos(rest));
+    final name = photos[deleted];
+    final cardCount = card?.photos.length ?? 0;
+    if (deleted < cardCount && card != null) {
+      // Фото принадлежит карточке — обновляем карточку (#61).
+      final rest = [...card.photos]..removeAt(deleted);
+      await widget.cards!.update(card.name, card.copyWith(photos: rest));
+    } else {
+      setState(() => _draftPhotos.removeAt(deleted - cardCount));
+    }
     await store.deleteAll([name]);
   }
 
-  Widget _sizesSection() {
-    final sizes = _shapeSizes;
-    final selected = _selectedSize;
+  Widget _cardSection() {
+    final cards = _shapeCards;
+    final selected = _selectedCard;
     final summary = selected == null
-        ? (sizes.isEmpty ? 'библиотека пуста' : 'не выбран')
-        : _selectedSizeModified
-            ? '${selected.name} (изменён)'
+        ? (cards.isEmpty ? 'база пуста' : 'не выбрана')
+        : _selectedCardModified
+            ? '${selected.name} (изменена)'
             : selected.name;
     return _section(
-      key: 'sizes',
-      title: 'Типоразмер',
+      key: 'card',
+      title: 'Карточка',
       summary: summary,
       children: [
         DropdownButtonFormField<String>(
           initialValue: selected?.name,
-          decoration: const InputDecoration(labelText: 'Типоразмер'),
-          hint: Text(sizes.isEmpty
-              ? 'Библиотека пуста — сохраните текущие размеры'
-              : 'Выбрать типоразмер'),
+          decoration: const InputDecoration(labelText: 'Карточка'),
+          hint: Text(cards.isEmpty
+              ? 'База пуста — сохраните текущий расчёт'
+              : 'Выбрать карточку'),
           items: [
-            for (final s in sizes)
-              DropdownMenuItem(value: s.name, child: Text(s.name)),
+            for (final c in cards)
+              DropdownMenuItem(value: c.name, child: Text(c.name)),
           ],
           onChanged: (name) {
             if (name == null) return;
-            final s = widget.sizes!.find(name);
-            if (s != null) _applySize(s);
+            final c = widget.cards!.find(name);
+            if (c != null) _applyCard(c);
           },
         ),
-        Row(children: [
-          Expanded(
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                onPressed: _saveAsSize,
-                icon: const Icon(Icons.bookmark_add_outlined),
-                label: const Text('Сохранить текущие как типоразмер'),
-              ),
-            ),
-          ),
-          // Управление выбранным типоразмером (#59 удаление,
-          // #60 переименование/перезапись): активны только при выборе.
+        // Управление выбранной карточкой (#59 удаление,
+        // #60 переименование/перезапись): активны только при выборе.
+        Row(mainAxisAlignment: MainAxisAlignment.end, children: [
           IconButton(
-            tooltip: 'Переименовать типоразмер',
-            onPressed: selected == null ? null : _renameSelectedSize,
+            tooltip: 'Переименовать карточку',
+            onPressed: selected == null ? null : _renameSelectedCard,
             icon: const Icon(Icons.edit_outlined),
           ),
           IconButton(
-            tooltip: 'Обновить из текущих размеров',
+            tooltip: 'Обновить из текущих данных',
             onPressed:
-                selected == null ? null : _updateSelectedSizeFromFields,
+                selected == null ? null : _updateSelectedCardFromFields,
             icon: const Icon(Icons.sync),
           ),
           IconButton(
-            tooltip: 'Удалить типоразмер',
-            onPressed: selected == null ? null : _deleteSelectedSize,
+            tooltip: 'Удалить карточку',
+            onPressed: selected == null ? null : _deleteSelectedCard,
             icon: const Icon(Icons.delete_outline),
           ),
         ]),
-        // Лента фото изделия (#61): видна только при выбранном типоразмере
-        // и доступном фото-хранилище.
-        if (selected != null && widget.sizePhotos != null)
-          _photoStrip(selected),
+        // Лента фото изделия (#61 → #80): фото карточки + черновик.
+        if (widget.sizePhotos != null &&
+            (selected != null ||
+                _draftPhotos.isNotEmpty ||
+                _addingPhoto))
+          _photoStrip(),
       ],
     );
   }
@@ -1141,7 +1194,19 @@ class _ModeScreenState extends State<ModeScreen>
         child: ListView(
           padding: const EdgeInsets.fromLTRB(12, 8, 12, 24),
           children: [
-            if (widget.sizes != null) _sizesSection(),
+            // «Новый расчёт» (#80): сброс всех параметров к дефолтам.
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: _newCalculation,
+                  icon: const Icon(Icons.note_add_outlined),
+                  label: const Text('Новый расчёт'),
+                ),
+              ),
+            ),
+            if (widget.cards != null) _cardSection(),
             _geometrySection(),
             _pleatSection(),
             if (widget.materials != null) _materialSection(),
@@ -1171,6 +1236,7 @@ class _ModeScreenState extends State<ModeScreen>
             else
               _missingCard(),
             const SizedBox(height: 12),
+            // Низ экрана — ровно 3 кнопки (#80).
             Row(children: [
               Expanded(
                 child: FilledButton.tonalIcon(
@@ -1179,6 +1245,16 @@ class _ModeScreenState extends State<ModeScreen>
                   label: const Text('Сохранить'),
                 ),
               ),
+              if (widget.sizePhotos != null) ...[
+                const SizedBox(width: 12),
+                Expanded(
+                  child: FilledButton.tonalIcon(
+                    onPressed: _addingPhoto ? null : _addPhoto,
+                    icon: const Icon(Icons.photo_library_outlined),
+                    label: const Text('Загрузить фото'),
+                  ),
+                ),
+              ],
               const SizedBox(width: 12),
               Expanded(
                 child: FilledButton.icon(
@@ -1187,12 +1263,6 @@ class _ModeScreenState extends State<ModeScreen>
                   label: const Text('Поделиться'),
                 ),
               ),
-              if (widget.sizes != null)
-                IconButton(
-                  onPressed: _saveAsSize,
-                  icon: const Icon(Icons.bookmark_add_outlined),
-                  tooltip: 'Сохранить размеры как типоразмер',
-                ),
             ]),
           ],
         ),
@@ -1202,52 +1272,70 @@ class _ModeScreenState extends State<ModeScreen>
   }
 }
 
-/// Диалог ввода имени сохраняемого расчёта.
-class _SaveDialog extends StatefulWidget {
-  final String suggested;
-
-  const _SaveDialog({required this.suggested});
+/// Диалог сохранения карточки (#80): имя обязательно (пустое
+/// блокируется), комментарий опционален.
+class _SaveCardDialog extends StatefulWidget {
+  const _SaveCardDialog();
 
   @override
-  State<_SaveDialog> createState() => _SaveDialogState();
+  State<_SaveCardDialog> createState() => _SaveCardDialogState();
 }
 
-class _SaveDialogState extends State<_SaveDialog> {
-  late final TextEditingController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = TextEditingController(text: widget.suggested);
-  }
+class _SaveCardDialogState extends State<_SaveCardDialog> {
+  final _nameController = TextEditingController();
+  final _commentController = TextEditingController();
+  String? _nameError;
 
   @override
   void dispose() {
-    _controller.dispose();
+    _nameController.dispose();
+    _commentController.dispose();
     super.dispose();
+  }
+
+  void _submit() {
+    final name = _nameController.text.trim();
+    if (name.isEmpty) {
+      setState(() => _nameError = 'Укажите название');
+      return; // без имени карточка не сохраняется
+    }
+    Navigator.pop(context,
+        (name: name, comment: _commentController.text.trim()));
   }
 
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Сохранить расчёт'),
-      content: TextField(
-        controller: _controller,
-        autofocus: true,
-        decoration: const InputDecoration(
-          labelText: 'Имя',
-          hintText: 'Например: Объект «Цех №3» или ФВ-450',
-          helperText: 'По имени расчёт будет виден в истории',
+      title: const Text('Сохранить карточку'),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        TextField(
+          controller: _nameController,
+          autofocus: true,
+          decoration: InputDecoration(
+            labelText: 'Название',
+            hintText: 'Например: ФВ-450 / завод «Север»',
+            errorText: _nameError,
+            helperText: 'Размеры, условия и фото сохранятся в базу',
+          ),
+          onSubmitted: (_) => _submit(),
         ),
-        onSubmitted: (v) => Navigator.pop(context, v),
-      ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _commentController,
+          decoration: const InputDecoration(
+            labelText: 'Комментарий (необязательно)',
+            hintText: 'Объект, завод установки',
+          ),
+          onSubmitted: (_) => _submit(),
+        ),
+      ]),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: const Text('Отмена'),
         ),
         FilledButton(
-          onPressed: () => Navigator.pop(context, _controller.text),
+          onPressed: _submit,
           child: const Text('Сохранить'),
         ),
       ],

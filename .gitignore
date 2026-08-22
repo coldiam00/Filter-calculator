@@ -55,3 +55,4 @@ keystore-backup*
 *.7z
 *.p12
 *.keystore
+test/failures/
