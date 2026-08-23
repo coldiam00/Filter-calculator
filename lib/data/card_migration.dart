@@ -49,6 +49,11 @@ Future<void> migrateToCardsOnFirstRun({
       cards.add(ProductCard(
         name: s.name,
         modeIndex: modeIndexForShape(s.shape),
+        // Форма и водящее — явно строками (#63): modeIndex — только
+        // для обратной совместимости, источник истины — shape/entry.
+        // Водящая β — решение заказчика.
+        shape: s.shape.name,
+        entry: 'beta',
         values: sizeValues(s),
         photos: s.photos,
         comment: s.note,

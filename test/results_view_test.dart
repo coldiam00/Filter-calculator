@@ -23,7 +23,7 @@ void main() {
   group('герой-блок', () {
     test('прямой режим: A / v / N', () {
       final r = byBetaResult();
-      final m = heroMetrics(r, isByArea: false);
+      final m = heroMetrics(r, mode: CalcMode.byBeta);
       expect(m.map((e) => e.label), ['A', 'v', 'N']);
       expect(m.map((e) => e.unit), ['м²', 'м/мин', 'шт']);
       expect(m[0].value, fmt(r.area, 3));
@@ -45,7 +45,7 @@ void main() {
         thickness: 0.46,
         permeability: 215,
       ));
-      final m = heroMetrics(r, isByArea: true);
+      final m = heroMetrics(r, mode: CalcMode.byArea);
       expect(m.map((e) => e.label), ['A_факт', 'v', 'Отклонение от цели']);
       expect(m.map((e) => e.unit), ['м²', 'м/мин', '%']);
       expect(m[0].value, fmt(r.area, 3));
@@ -54,11 +54,11 @@ void main() {
 
     test('пустые значения — прочерк, не падение', () {
       const r = CalcResult();
-      final m = heroMetrics(r, isByArea: false);
+      final m = heroMetrics(r, mode: CalcMode.byBeta);
       expect(m[0].value, '—');
       expect(m[1].value, '—');
       expect(m[2].value, '—');
-      final ma = heroMetrics(r, isByArea: true);
+      final ma = heroMetrics(r, mode: CalcMode.byArea);
       expect(ma[2].value, '—');
     });
   });

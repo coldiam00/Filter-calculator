@@ -23,11 +23,11 @@ class HeroMetric {
   const HeroMetric(this.label, this.value, this.unit);
 }
 
-/// Состав герой-блока по режиму (#25):
-/// прямой — A / v / N; обратный — A_факт / v / отклонение от цели.
-List<HeroMetric> heroMetrics(CalcResult r, {required bool isByArea}) {
+/// Состав герой-блока по режиму ввода (#25, #63):
+/// по β / по N — A / v / N; по площади — A_факт / v / отклонение от цели.
+List<HeroMetric> heroMetrics(CalcResult r, {required CalcMode mode}) {
   final v = HeroMetric('v', fmt(r.filtrationSpeed), 'м/мин');
-  if (isByArea) {
+  if (mode == CalcMode.byArea) {
     return [
       HeroMetric('A_факт', fmt(r.area, 3), 'м²'),
       v,
@@ -87,7 +87,10 @@ class _Row {
 class ResultsView extends StatefulWidget {
   final CalcResult result;
   final bool isCone;
-  final bool isByArea;
+
+  /// Режим ввода (#63): блок «Отклонение от целевой площади»
+  /// показывается только при [CalcMode.byArea].
+  final CalcMode mode;
 
   /// Статический режим (#28): на шкале подпись «скорость не
   /// лимитируется, ограничение по ΔP₀».
@@ -100,7 +103,7 @@ class ResultsView extends StatefulWidget {
     super.key,
     required this.result,
     required this.isCone,
-    required this.isByArea,
+    required this.mode,
     this.isStatic = false,
     this.dpAllowed,
   });
@@ -255,7 +258,7 @@ class _ResultsViewState extends State<ResultsView> {
   // --- Герой-блок: три крупные цифры (#25) ---
 
   Widget _heroBlock(CalcResult r) {
-    final metrics = heroMetrics(r, isByArea: widget.isByArea);
+    final metrics = heroMetrics(r, mode: widget.mode);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: Row(
@@ -464,12 +467,12 @@ class _ResultsViewState extends State<ResultsView> {
         'Площади',
         [
           _Row(
-              widget.isByArea
+              widget.mode == CalcMode.byArea
                   ? 'Площадь фактическая (A_факт)'
                   : 'Площадь фильтрации (A)',
               fmt(r.area, 3),
               'м²'),
-          if (widget.isByArea)
+          if (widget.mode == CalcMode.byArea)
             _Row(
                 'Отклонение от цели',
                 r.areaDeviation == null

@@ -121,9 +121,13 @@ class _HomeScreenState extends State<HomeScreen> {
   /// в шину (подхватят все вкладки), локальные поля режима и константа C
   /// на момент сохранения — через _pendingValues; нечисловые условия
   /// (материал, режим, пыль, среда) — в шину явно.
+  /// Вкладка определяется формой карточки (#63); карточка неизвестной
+  /// этой версии формы не открывается (в «Базе» помечена недоступной).
   void _openFromBase(ProductCard card) {
-    final modeIndex = card.modeIndex;
-    if (modeIndex < 0 || modeIndex >= kModes.length) return;
+    final shape = card.shapeEnum;
+    if (shape == null) return;
+    final modeIndex = kModes.indexWhere((m) => m.shape == shape);
+    if (modeIndex < 0) return;
     final values = cardValuesForOpen(card);
     _bus.updateAll(values, this);
     _bus.update('material', card.material.name, this);
@@ -221,13 +225,9 @@ class _HomeScreenState extends State<HomeScreen> {
         onDestinationSelected: _onTabSelected,
         destinations: const [
           NavigationDestination(
-              icon: Icon(Icons.crop_16_9), label: 'Цилиндр β'),
+              icon: Icon(Icons.crop_16_9), label: 'Цилиндр'),
           NavigationDestination(
-              icon: Icon(Icons.crop_16_9_outlined), label: 'Цилиндр S'),
-          NavigationDestination(
-              icon: Icon(Icons.change_history), label: 'Конус β'),
-          NavigationDestination(
-              icon: Icon(Icons.change_history_outlined), label: 'Конус S'),
+              icon: Icon(Icons.change_history), label: 'Конус'),
           NavigationDestination(
               icon: Icon(Icons.inventory_2_outlined), label: 'База'),
         ],
