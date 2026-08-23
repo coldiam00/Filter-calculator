@@ -262,7 +262,7 @@ class ModeDef {
 String modeTitleFor(ModeDef mode, CalcMode calcMode) => switch (calcMode) {
       CalcMode.byBeta => '${mode.title} — прямой режим (по β)',
       CalcMode.byArea => '${mode.title} — обратный режим (по площади)',
-      CalcMode.byN => '${mode.title} — Режим ввода: по числу гофр',
+      CalcMode.byN => '${mode.title} — режим по числу гофр',
     };
 
 /// Подпись режима ввода для отчёта и списков (#63).

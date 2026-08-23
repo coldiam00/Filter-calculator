@@ -186,6 +186,28 @@ void main() {
         await tester.pump();
         expect(areaC.text, '');
       });
+
+      testWidgets('${m.title}: после затухания подсветки заливка поля '
+          'снова тема, а не прозрачный цвет (#63)', (tester) async {
+        await pumpMode(tester, m);
+        // Автоподстановка уже произошла, анимация 600 мс завершена
+        // (pumpAndSettle). Контроллер стоит на t=1 — fillColor обязан
+        // быть null, иначе прозрачный цвет навсегда перекрывает
+        // штатную заливку темы (filled: true).
+        final deco = tester.widget<TextField>(field(areaLabel)).decoration!;
+        expect(deco.fillColor, isNull,
+            reason: 'после анимации fillColor не вернулся к теме');
+      });
+
+      testWidgets('${m.title}: строка факта — цвет из схемы '
+          '(WCAG AA), не blueGrey (#63)', (tester) async {
+        await pumpMode(tester, m);
+        final fact = tester.widget<Text>(
+            find.textContaining(RegExp(r'N = \d+ гофр · факт')));
+        final scheme =
+            Theme.of(tester.element(find.byType(Scaffold))).colorScheme;
+        expect(fact.style?.color, scheme.onSurfaceVariant);
+      });
     }
   });
 
@@ -453,7 +475,7 @@ void main() {
         ..remove('beta');
       final text = buildReport(kModes[0], CalcMode.byN, values, m704,
           WorkMode.pulse);
-      expect(text, contains('Цилиндр — Режим ввода: по числу гофр'));
+      expect(text, contains('Цилиндр — режим по числу гофр'));
       expect(text, contains('  Режим ввода: по числу гофр'));
       expect(text, contains('  Число гофр (N): 125 шт'));
       // Неводящие поля тройки в «Исходные данные» не попадают.

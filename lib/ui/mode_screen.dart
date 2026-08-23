@@ -1224,7 +1224,11 @@ class _ModeScreenState extends State<ModeScreen>
               'N = ${r.pleatCount ?? '—'} гофр · '
               'факт: β = ${r.betaFact == null ? '—' : _fmtTrio(r.betaFact!)}, '
               'A = ${r.area == null ? '—' : _fmtTrio(r.area!)} м²',
-              style: const TextStyle(fontSize: 12, color: Colors.blueGrey),
+              // Цвет из схемы, не из палитры: blueGrey не проходит
+              // WCAG AA (4.26 при пороге 4.5 для мелкого текста).
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
             ),
           ),
       ],
@@ -1679,8 +1683,10 @@ class _InputFieldState extends State<_InputField>
               suffixText: widget.field.unit == '—' ? null : widget.field.unit,
               errorText: widget.errorText,
               isDense: true,
-              // Однократная заливка с затуханием (#63).
-              fillColor: t == 0
+              // Однократная заливка с затуханием (#63): на концах
+              // анимации — null, чтобы не перекрывать штатную заливку
+              // темы (filled: true) прозрачным цветом.
+              fillColor: (t == 0 || t >= 1)
                   ? null
                   : highlightColor.withValues(alpha: 1 - t),
               suffixIconConstraints:
