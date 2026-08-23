@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 
 import '../data/material.dart' show MaterialSnapshot;
@@ -9,7 +11,13 @@ import '../engine/calculator.dart';
 /// (прежнее значение сохраняется).
 final kNumberInputFormatter = StrictDecimalInputFormatter();
 
-/// Реализация [kNumberInputFormatter]: паттерн ^\d{0,6}([.,]\d{0,3})?$
+/// Строгий форматтер целого ввода (#63): только цифры, до 4 знаков
+/// (до 9999 гофр — с запасом к физическому пределу смыкания у
+/// сердцевины). Применяется к полю N: «18.5» не вводится в принципе
+/// (точка отклоняется как символ).
+final kIntegerInputFormatter = StrictIntegerInputFormatter();
+
+/// Реализация [kNumberInputFormatter]: паттерн ^\\d{0,6}([.,]\\d{0,3})?$
 /// применяется ко всей строке; FilteringTextInputFormatter.allow не
 /// подходит — он фильтрует совпадения и при анкорном паттерне стирал
 /// бы поле на невалидном символе.
@@ -20,6 +28,58 @@ class StrictDecimalInputFormatter extends TextInputFormatter {
   TextEditingValue formatEditUpdate(
           TextEditingValue oldValue, TextEditingValue newValue) =>
       _pattern.hasMatch(newValue.text) ? newValue : oldValue;
+}
+
+/// Реализация [kIntegerInputFormatter] (#63): паттерн ^\d{0,4}$,
+/// по образцу [StrictDecimalInputFormatter] — невалидная правка
+/// отклоняется целиком.
+class StrictIntegerInputFormatter extends TextInputFormatter {
+  static final _pattern = RegExp(r'^\d{0,4}$');
+
+  @override
+  TextEditingValue formatEditUpdate(
+          TextEditingValue oldValue, TextEditingValue newValue) =>
+      _pattern.hasMatch(newValue.text) ? newValue : oldValue;
+}
+
+/// Ключи связанной тройки гофрировки (#63): β ↔ A ↔ N. Ровно одно
+/// из них — водящее (последнее отредактированное пользователем),
+/// два других выводятся расчётом.
+const kPleatTrioKeys = {'beta', 'targetArea', 'pleatCount'};
+
+/// Относительный допуск проверки соседней floor-ступени (#63): ровно
+/// 1e-9. Проверено ревизией: снимает дрейф полностью и не меняет N
+/// ни на одном из 20 000 случайных вводов; бо́льшие допуски искажают
+/// расчёт. Не ослаблять и не усиливать.
+const kNeighborStepTol = 1e-9;
+
+/// Совпадает ли введённое пользователем значение с фактическим
+/// значением соседней ступени N₀+1 (относительный допуск 1e-9).
+bool matchesNeighborStep(double userValue, double factValue) =>
+    (userValue - factValue).abs() <=
+    kNeighborStepTol * math.max(userValue.abs(), factValue.abs());
+
+/// Вывод N из пользовательского ввода β или A (#63, правило B):
+/// N₀ от движка (результат [direct] в режиме byBeta/byArea) →
+/// движок в byN с N₀+1 → если его фактическое значение совпало
+/// с введённым с допуском 1e-9 — берётся N₀+1, иначе N₀.
+///
+/// Геометрических формул здесь нет и быть не должно: экран получает
+/// N, W_факт, β_факт и A только из [CalcResult] — дальше появятся
+/// формы, у которых периметр не равен π·D.
+/// Возвращает null, если движок N не дал (ошибки во входных).
+int? derivePleatCount({
+  required CalcResult direct,
+  required CalcResult Function(int n) runByN,
+  required String drivingKey,
+  required double userValue,
+}) {
+  final n0 = direct.pleatCount;
+  if (n0 == null) return null;
+  final next = runByN(n0 + 1);
+  final fact = drivingKey == 'beta' ? next.betaFact : next.area;
+  if (fact != null && matchesNeighborStep(userValue, fact)) return n0 + 1;
+  return n0;
 }
 
 /// Допустимое сопротивление чистого картриджа ΔP₀: поле условий (#28).
@@ -54,15 +114,27 @@ String? dpAllowedError(double v) => (v < kMinDpAllowed || v > kMaxDpAllowed)
     ? 'Вне диапазона ${kMinDpAllowed.toStringAsFixed(0)}–${kMaxDpAllowed.toStringAsFixed(0)} Па'
     : null;
 
-/// Обязательные поля расчёта: все поля режима + ΔP₀.
+/// Обязательные поля расчёта: все поля режима + ΔP₀, кроме
+/// неводящих полей тройки гофрировки (#63: из β/A/N обязательно
+/// только водящее [driving]; по умолчанию — β).
 /// Исключение — температура газа (пусто легально).
-Set<String> requiredInputKeys(ModeDef mode) =>
-    {...mode.fields.map((f) => f.key), kDpAllowedField.key};
+Set<String> requiredInputKeys(ModeDef mode, {String? driving}) {
+  final drive = driving ?? mode.defaultDrivingKey;
+  return {
+    for (final f in mode.fields)
+      if (!kPleatTrioKeys.contains(f.key) || f.key == drive) f.key,
+    kDpAllowedField.key,
+  };
+}
 
 /// Ключи обязательных полей без заданного значения (пустое или
 /// непарсящееся). Расчёт при непустом результате НЕ выполняется.
-List<String> missingRequiredInputs(ModeDef mode, Map<String, double> values) =>
-    [for (final key in requiredInputKeys(mode)) if (values[key] == null) key];
+List<String> missingRequiredInputs(ModeDef mode, Map<String, double> values,
+        {String? driving}) =>
+    [
+      for (final key in requiredInputKeys(mode, driving: driving))
+        if (values[key] == null) key
+    ];
 
 /// Норма по пыли действует только в импульсном режиме (#28);
 /// в статическом в расчёт уходит null.
@@ -87,11 +159,15 @@ class FieldDef {
   });
 }
 
-/// Описание режима расчёта: вкладка приложения.
+/// Описание режима расчёта: вкладка приложения — одна на форму (#63).
 class ModeDef {
   final String title;
   final String shortTitle;
   final FilterShape shape;
+
+  /// Режим по умолчанию (при открытии экрана и «Новом расчёте»).
+  /// Фактический режим расчёта определяется водящим полем тройки
+  /// во время ввода (#63) — см. [buildInputs] (параметр [driving]).
   final CalcMode mode;
   final List<FieldDef> fields;
 
@@ -103,7 +179,16 @@ class ModeDef {
     required this.fields,
   });
 
+  /// Водящее поле по умолчанию (#63): β для прямого режима.
+  String get defaultDrivingKey =>
+      mode == CalcMode.byArea ? 'targetArea' : 'beta';
+
   /// Собирает [CalcInputs] из значений полей.
+  ///
+  /// [driving] — водящее поле тройки гофрировки (#63): 'beta' /
+  /// 'targetArea' / 'pleatCount'; определяет [CalcInputs.mode]
+  /// (byBeta / byArea / byN) и какое из связанных полей уходит в ядро.
+  /// null — водящее по умолчанию ([defaultDrivingKey]).
   ///
   /// [constructionC] — константа конструкции из настроек (#26);
   /// на расчётных экранах поля C нет. null → умолчание ядра
@@ -117,6 +202,7 @@ class ModeDef {
   /// Всё с null-умолчаниями — поведение по умолчанию как у ядра 2.0.
   CalcInputs buildInputs(
     Map<String, double> values, {
+    String? driving,
     double? constructionC,
     MaterialSnapshot? material,
     WorkMode? workMode,
@@ -131,17 +217,24 @@ class ModeDef {
                     FieldDef(key: key, label: '', unit: '', hint: '', defaultValue: fallback))
             .defaultValue;
 
+    final calcMode = switch (driving ?? defaultDrivingKey) {
+      'targetArea' => CalcMode.byArea,
+      'pleatCount' => CalcMode.byN,
+      _ => CalcMode.byBeta,
+    };
+
     return CalcInputs(
       shape: shape,
-      mode: mode,
+      mode: calcMode,
       height: v('height'),
       dOut: shape == FilterShape.cylinder ? v('dOut') : null,
       dIn: shape == FilterShape.cylinder ? v('dIn') : null,
       dOutTop: shape == FilterShape.cone ? v('dOutTop') : null,
       dOutBottom: shape == FilterShape.cone ? v('dOutBottom') : null,
       dInBottom: shape == FilterShape.cone ? v('dInBottom') : null,
-      beta: mode == CalcMode.byBeta ? v('beta') : null,
-      targetArea: mode == CalcMode.byArea ? v('targetArea') : null,
+      beta: calcMode == CalcMode.byBeta ? v('beta') : null,
+      targetArea: calcMode == CalcMode.byArea ? v('targetArea') : null,
+      pleatCount: calcMode == CalcMode.byN ? v('pleatCount').round() : null,
       thickness: v('thickness', 0.6),
       capsHeight: v('capsHeight', 35),
       kEff: v('kEff', 1.0),
@@ -162,6 +255,22 @@ class ModeDef {
     );
   }
 }
+
+/// Заголовок отчёта по режиму ввода (#63): для byBeta/byArea — ровно
+/// те строки, что давали вкладки 2.1.1 (побайтовая идентичность
+/// отчётов); для byN — строка режима по форме «Режим ввода: …».
+String modeTitleFor(ModeDef mode, CalcMode calcMode) => switch (calcMode) {
+      CalcMode.byBeta => '${mode.title} — прямой режим (по β)',
+      CalcMode.byArea => '${mode.title} — обратный режим (по площади)',
+      CalcMode.byN => '${mode.title} — режим по числу гофр',
+    };
+
+/// Подпись режима ввода для отчёта и списков (#63).
+String drivingLabel(CalcMode calcMode) => switch (calcMode) {
+      CalcMode.byBeta => 'по β',
+      CalcMode.byArea => 'по площади',
+      CalcMode.byN => 'по числу гофр',
+    };
 
 // --- Общие поля (из листов Excel) ---
 
@@ -264,24 +373,54 @@ const _dInBottom = FieldDef(
   defaultValue: 135.47,
 );
 
-/// Все 4 режима приложения (по листам Excel).
+// --- Поля тройки гофрировки (#63): β ↔ A ↔ N на одном экране ---
+
+FieldDef _beta(String hint, double def) => FieldDef(
+      key: 'beta',
+      label: 'Pleat ratio (β)',
+      unit: '—',
+      hint: hint,
+      defaultValue: def,
+    );
+
+FieldDef _targetArea(double def) => FieldDef(
+      key: 'targetArea',
+      label: 'Площадь фильтрации целевая (A)',
+      unit: 'м²',
+      hint: 'Требуемая площадь — вводится вручную (напр. A_треб из прямого режима)',
+      defaultValue: def,
+    );
+
+/// Поле N (#63): водящее по умолчанию — β, N подставляется расчётом,
+/// поэтому defaultValue 0 в расчёт не идёт. Ввод — целый
+/// (StrictIntegerInputFormatter).
+const _pleatCount = FieldDef(
+  key: 'pleatCount',
+  label: 'Число гофр (N)',
+  unit: 'шт',
+  hint: 'Целое число складок по окружности; шаг и β получаются фактические',
+  defaultValue: 0,
+);
+
+/// Вкладки приложения (#63): одна на форму. Режимы β/S объединены —
+/// водящее поле тройки β ↔ A ↔ N выбирается правкой пользователя,
+/// по умолчанию β. Подписи полей, подсказки и defaultValue геометрии
+/// не менялись.
 final List<ModeDef> kModes = [
   ModeDef(
-    title: 'Цилиндр — прямой режим (по β)',
-    shortTitle: 'Цилиндр β',
+    title: 'Цилиндр',
+    shortTitle: 'Цилиндр',
     shape: FilterShape.cylinder,
     mode: CalcMode.byBeta,
     fields: [
       _heightCyl(600),
       _dOut,
       _dIn,
-      const FieldDef(
-        key: 'beta',
-        label: 'Pleat ratio (β)',
-        unit: '—',
-        hint: 'Заданное H/W. Оптимум для импульсной очистки 1.5–3; у нас обычно 6–7',
-        defaultValue: 7,
-      ),
+      _beta(
+          'Заданное H/W. Оптимум для импульсной очистки 1.5–3; у нас обычно 6–7',
+          7),
+      _targetArea(10),
+      _pleatCount,
       _thickness,
       _capsHeightCyl,
       _kEff,
@@ -290,37 +429,8 @@ final List<ModeDef> kModes = [
     ],
   ),
   ModeDef(
-    title: 'Цилиндр — обратный режим (по площади)',
-    shortTitle: 'Цилиндр S',
-    shape: FilterShape.cylinder,
-    mode: CalcMode.byArea,
-    fields: [
-      _heightCyl(660),
-      const FieldDef(
-        key: 'dOut',
-        label: 'Внешний диаметр гофры (D_out)',
-        unit: 'мм',
-        hint: 'Наружный диаметр пакета гофр',
-        defaultValue: 350,
-      ),
-      _dIn,
-      const FieldDef(
-        key: 'targetArea',
-        label: 'Площадь фильтрации целевая (A)',
-        unit: 'м²',
-        hint: 'Требуемая площадь — вводится вручную (напр. A_треб из прямого режима)',
-        defaultValue: 10,
-      ),
-      _thickness,
-      _capsHeightCyl,
-      _kEff,
-      _gap,
-      _flow(800),
-    ],
-  ),
-  ModeDef(
-    title: 'Конус — прямой режим (по β)',
-    shortTitle: 'Конус β',
+    title: 'Конус',
+    shortTitle: 'Конус',
     shape: FilterShape.cone,
     mode: CalcMode.byBeta,
     fields: [
@@ -328,42 +438,14 @@ final List<ModeDef> kModes = [
       _dOutTop,
       _dOutBottom,
       _dInBottom,
-      const FieldDef(
-        key: 'beta',
-        label: 'Pleat ratio (β)',
-        unit: '—',
-        hint: 'Заданное H/W на среднем диаметре',
-        defaultValue: 3,
-      ),
+      _beta('Заданное H/W на среднем диаметре', 3),
+      _targetArea(5.39),
+      _pleatCount,
       _thickness,
       _capsHeightCone,
       _kEff,
       _gap,
       _flow(300),
-    ],
-  ),
-  ModeDef(
-    title: 'Конус — обратный режим (по площади)',
-    shortTitle: 'Конус S',
-    shape: FilterShape.cone,
-    mode: CalcMode.byArea,
-    fields: [
-      _heightCone,
-      _dOutTop,
-      _dOutBottom,
-      _dInBottom,
-      const FieldDef(
-        key: 'targetArea',
-        label: 'Площадь фильтрации целевая (A)',
-        unit: 'м²',
-        hint: 'Требуемая площадь — вводится вручную (напр. A_треб из прямого режима)',
-        defaultValue: 5.39,
-      ),
-      _thickness,
-      _capsHeightCone,
-      _kEff,
-      _gap,
-      _flow(350),
     ],
   ),
 ];

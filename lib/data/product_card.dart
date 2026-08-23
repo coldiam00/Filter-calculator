@@ -6,19 +6,65 @@
 /// мигрируют в карточки (см. card_migration.dart).
 library;
 
-import '../engine/calculator.dart' show WorkMode;
+import '../engine/calculator.dart' show FilterShape, WorkMode;
 import 'material.dart';
+
+/// Водящее поле тройки гофрировки (#63): по β / по площади / по числу
+/// гофр. В JSON — строкой (`name`), не индексом: состав режимов
+/// меняется, строка устойчива.
+enum CardEntry { beta, area, count }
 
 /// Карточка продукта в «Базе».
 class ProductCard {
   /// Версия формата сериализации карточки.
-  static const kFormatVersion = 1;
+  /// 2 (#63): добавлены `shape` и `entry` строками; `modeIndex`
+  /// сохраняется для обратной совместимости.
+  static const kFormatVersion = 2;
 
   /// Название («ФВ-450 / завод «Север») — ключ, уникально.
   final String name;
 
-  /// Индекс вкладки-режима (kModes): 0..3.
+  /// Индекс вкладки-режима (kModes). С 2.2.0 — индекс вкладки формы;
+  /// источник истины — [shape]/[entry], поле пишется для обратной
+  /// совместимости и НЕ переименовывается (З4).
   final int modeIndex;
+
+  /// Форма изделия строкой: «cylinder» / «cone» (#63). Незнакомое
+  /// значение (карточка из будущей версии) — null: карточка показывается
+  /// как недоступная в этой версии, не роняя приложение.
+  /// При чтении формата 1 выводится из [modeIndex] (маппинг 0..3).
+  final String? shape;
+
+  /// Водящее поле тройки строкой: «beta» / «area» / «count» (#63).
+  /// При чтении формата 1 выводится из [modeIndex].
+  final String entry;
+
+  /// Маппинг формата 1 (#63): modeIndex 0..3 вкладок 2.1.1 → форма.
+  static const _shapeNameForModeIndex = {
+    0: 'cylinder',
+    1: 'cylinder',
+    2: 'cone',
+    3: 'cone',
+  };
+
+  /// Маппинг формата 1 (#63): modeIndex 0..3 вкладок 2.1.1 → водящее поле.
+  static const _entryForModeIndex = {
+    0: 'beta',
+    1: 'area',
+    2: 'beta',
+    3: 'area',
+  };
+
+  /// Форма как enum; null — неизвестная этой версии форма.
+  FilterShape? get shapeEnum => switch (shape) {
+        'cylinder' => FilterShape.cylinder,
+        'cone' => FilterShape.cone,
+        _ => null,
+      };
+
+  /// Водящее поле как enum; null/незнакомое значение → beta (умолчание).
+  CardEntry get entryEnum =>
+      CardEntry.values.asNameMap()[entry] ?? CardEntry.beta;
 
   /// Значения полей режима (размеры, β/A, толщина, k_eff, зазор, расход…).
   /// ΔP₀/температура/C — отдельными полями (как в схеме истории #29).
@@ -57,6 +103,8 @@ class ProductCard {
     required this.name,
     required this.modeIndex,
     required this.values,
+    String? shape,
+    String? entry,
     this.material = kFactoryM704Snapshot,
     this.dustType = 'Ручной ввод',
     this.workMode = WorkMode.pulse,
@@ -67,7 +115,9 @@ class ProductCard {
     this.photos = const [],
     this.comment,
     DateTime? createdAt,
-  }) : createdAt = createdAt ?? DateTime.now();
+  })  : shape = shape ?? _shapeNameForModeIndex[modeIndex],
+        entry = entry ?? _entryForModeIndex[modeIndex] ?? 'beta',
+        createdAt = createdAt ?? DateTime.now();
 
   /// Копия с заменой полей (#80): перезапись/переименование карточки
   /// обязаны сохранять фото и комментарий — обход полей не зависит
@@ -76,6 +126,8 @@ class ProductCard {
     String? name,
     int? modeIndex,
     Map<String, double>? values,
+    String? shape,
+    String? entry,
     MaterialSnapshot? material,
     String? dustType,
     WorkMode? workMode,
@@ -91,6 +143,8 @@ class ProductCard {
         name: name ?? this.name,
         modeIndex: modeIndex ?? this.modeIndex,
         values: values ?? this.values,
+        shape: shape ?? this.shape,
+        entry: entry ?? this.entry,
         material: material ?? this.material,
         dustType: dustType ?? this.dustType,
         workMode: workMode ?? this.workMode,
@@ -106,6 +160,12 @@ class ProductCard {
   factory ProductCard.fromJson(Map<String, dynamic> j) => ProductCard(
         name: j['name'] as String,
         modeIndex: (j['modeIndex'] as num).toInt(),
+        // Формат 1: shape/entry отсутствуют — конструктор выводит их
+        // из modeIndex маппингом 0..3 (#63). Незнакомое значение shape
+        // (карточка из будущей версии) сохраняется строкой как есть —
+        // shapeEnum даст null, приложение не падает.
+        shape: j['shape'] as String?,
+        entry: j['entry'] as String?,
         values: (j['values'] as Map<String, dynamic>)
             .map((k, v) => MapEntry(k, (v as num).toDouble())),
         material: j['material'] != null
@@ -130,6 +190,8 @@ class ProductCard {
         'formatVersion': kFormatVersion,
         'name': name,
         'modeIndex': modeIndex,
+        'shape': shape,
+        'entry': entry,
         'values': values,
         'material': material.toJson(),
         'dustType': dustType,

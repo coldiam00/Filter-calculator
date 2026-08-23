@@ -74,7 +74,7 @@ void main() {
                 ],
               ),
               isCone: false,
-              isByArea: false,
+              mode: CalcMode.byBeta,
               dpAllowed: 150,
             ),
           ),

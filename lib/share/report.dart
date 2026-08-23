@@ -15,6 +15,13 @@ import '../ui/fields.dart';
 /// Формирование текстовой сводки и PDF-отчёта по расчёту.
 class ReportBuilder {
   final ModeDef mode;
+
+  /// Режим ввода тройки гофрировки (#63): в «Исходные данные» идёт
+  /// только водящее поле из β/A/N; «Отклонение от цели» — только
+  /// при [CalcMode.byArea]. Для byBeta/byArea текст отчёта побайтно
+  /// совпадает с отчётом 2.1.1; для byN добавляется строка
+  /// «Режим ввода: по числу гофр».
+  final CalcMode calcMode;
   final Map<String, double> values;
   final CalcResult result;
 
@@ -31,6 +38,7 @@ class ReportBuilder {
 
   const ReportBuilder({
     required this.mode,
+    required this.calcMode,
     required this.values,
     required this.result,
     this.material,
@@ -45,17 +53,37 @@ class ReportBuilder {
 
   static final _dateFmt = DateFormat('dd.MM.yyyy HH:mm');
 
+  /// Поля ввода для раздела «Исходные данные» (#63): все поля режима,
+  /// кроме неводящих полей тройки β/A/N — порядок и подписи полей
+  /// сохраняются, поэтому для byBeta/byArea текст совпадает с 2.1.1.
+  List<FieldDef> _inputFields() {
+    final drivingKey = switch (calcMode) {
+      CalcMode.byArea => 'targetArea',
+      CalcMode.byN => 'pleatCount',
+      CalcMode.byBeta => 'beta',
+    };
+    return [
+      for (final f in mode.fields)
+        if (!kPleatTrioKeys.contains(f.key) || f.key == drivingKey) f,
+    ];
+  }
+
   /// Текстовая сводка (для share / буфера обмена).
   String buildText() {
     final b = StringBuffer()
       ..writeln('КАЛЬКУЛЯТОР КАРТРИДЖНЫХ ФИЛЬТРОВ v4.11')
-      ..writeln(mode.title)
+      ..writeln(modeTitleFor(mode, calcMode))
       ..writeln(_dateFmt.format(DateTime.now()))
       ..writeln()
       ..writeln('ВХОДНЫЕ ДАННЫЕ:');
-    for (final f in mode.fields) {
+    for (final f in _inputFields()) {
       final v = values[f.key] ?? f.defaultValue;
       b.writeln('  ${f.label}: ${_num(v)} ${f.unit}');
+    }
+    if (calcMode == CalcMode.byN) {
+      // Строка режима — только для byN (#63): у byBeta/byArea режим
+      // виден из заголовка, а их текст обязан остаться побайтно тем же.
+      b.writeln('  Режим ввода: ${drivingLabel(calcMode)}');
     }
     for (final row in _conditionRows()) {
       b.writeln('  ${row.$1}: ${row.$2}');
@@ -106,7 +134,8 @@ class ReportBuilder {
             pw.Text('КАЛЬКУЛЯТОР КАРТРИДЖНЫХ ФИЛЬТРОВ',
                 style: pw.TextStyle(font: bold, fontSize: 16)),
             pw.SizedBox(height: 4),
-            pw.Text('${mode.title} · ${_dateFmt.format(DateTime.now())}',
+            pw.Text(
+                '${modeTitleFor(mode, calcMode)} · ${_dateFmt.format(DateTime.now())}',
                 style: pw.TextStyle(font: font, fontSize: 10)),
             pw.SizedBox(height: 16),
             pw.Text('Входные данные',
@@ -115,11 +144,13 @@ class ReportBuilder {
             _pdfTable(
               font,
               [
-                for (final f in mode.fields)
+                for (final f in _inputFields())
                   [
                     f.label,
                     '${_num(values[f.key] ?? f.defaultValue)} ${f.unit}'
                   ],
+                if (calcMode == CalcMode.byN)
+                  ['Режим ввода', drivingLabel(calcMode)],
                 for (final row in _conditionRows()) [row.$1, row.$2],
               ],
             ),
@@ -333,12 +364,12 @@ class ReportBuilder {
       ('Длина одной гофры (L_pleat)', '${f(r.pleatLength)} мм'),
       ('Общая длина гофры (L_total)', '${f(r.totalLength, 3)} м'),
       (
-        mode.mode == CalcMode.byArea
+        calcMode == CalcMode.byArea
             ? 'Площадь фактическая (A_факт)'
             : 'Площадь фильтрации (A)',
         '${f(r.area, 3)} м²'
       ),
-      if (mode.mode == CalcMode.byArea)
+      if (calcMode == CalcMode.byArea)
         (
           'Отклонение от цели',
           r.areaDeviation == null

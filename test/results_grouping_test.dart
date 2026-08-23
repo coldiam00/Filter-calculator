@@ -46,7 +46,7 @@ void main() {
 
   List<String> expected({
     required bool isCone,
-    required bool isByArea,
+    required CalcMode mode,
   }) =>
       [
         headers[0],
@@ -54,8 +54,10 @@ void main() {
         headers[1],
         ...pitch,
         headers[2],
-        isByArea ? 'Площадь фактическая (A_факт)' : 'Площадь фильтрации (A)',
-        if (isByArea) 'Отклонение от цели',
+        mode == CalcMode.byArea
+            ? 'Площадь фактическая (A_факт)'
+            : 'Площадь фильтрации (A)',
+        if (mode == CalcMode.byArea) 'Отклонение от цели',
         'Эффективная площадь (A_eff)',
         'Требуемая площадь (A_треб)',
         headers[3],
@@ -68,7 +70,7 @@ void main() {
     WidgetTester tester,
     CalcResult r, {
     required bool isCone,
-    required bool isByArea,
+    required CalcMode mode,
   }) async {
     SharedPreferences.setMockInitialValues(
         {kResultsDetailsExpandedKey: true});
@@ -79,8 +81,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
         body: SingleChildScrollView(
-          child:
-              ResultsView(result: r, isCone: isCone, isByArea: isByArea),
+          child: ResultsView(result: r, isCone: isCone, mode: mode),
         ),
       ),
     ));
@@ -159,39 +160,39 @@ void main() {
   group('порядок и состав строк (#57)', () {
     testWidgets('цилиндр β: порядок соответствует целевой структуре',
         (tester) async {
-      final want = expected(isCone: false, isByArea: false);
+      final want = expected(isCone: false, mode: CalcMode.byBeta);
       final texts =
-          await detailTexts(tester, cylBeta(), isCone: false, isByArea: false);
+          await detailTexts(tester, cylBeta(), isCone: false, mode: CalcMode.byBeta);
       expect(labelsOnly(texts, want), want);
     });
 
     testWidgets('цилиндр S: есть «Отклонение от цели», порядок тот же',
         (tester) async {
-      final want = expected(isCone: false, isByArea: true);
+      final want = expected(isCone: false, mode: CalcMode.byArea);
       final texts =
-          await detailTexts(tester, cylArea(), isCone: false, isByArea: true);
+          await detailTexts(tester, cylArea(), isCone: false, mode: CalcMode.byArea);
       expect(labelsOnly(texts, want), want);
     });
 
     testWidgets('конус β: конусная геометрия, порядок тот же',
         (tester) async {
-      final want = expected(isCone: true, isByArea: false);
+      final want = expected(isCone: true, mode: CalcMode.byBeta);
       final texts =
-          await detailTexts(tester, coneBeta(), isCone: true, isByArea: false);
+          await detailTexts(tester, coneBeta(), isCone: true, mode: CalcMode.byBeta);
       expect(labelsOnly(texts, want), want);
     });
 
     testWidgets('конус S: конусная геометрия + отклонение, порядок тот же',
         (tester) async {
-      final want = expected(isCone: true, isByArea: true);
+      final want = expected(isCone: true, mode: CalcMode.byArea);
       final texts =
-          await detailTexts(tester, coneArea(), isCone: true, isByArea: true);
+          await detailTexts(tester, coneArea(), isCone: true, mode: CalcMode.byArea);
       expect(labelsOnly(texts, want), want);
     });
 
     testWidgets('W_in и его допуск идут подряд', (tester) async {
       final texts =
-          await detailTexts(tester, cylBeta(), isCone: false, isByArea: false);
+          await detailTexts(tester, cylBeta(), isCone: false, mode: CalcMode.byBeta);
       final i = texts.indexOf('Шаг у сердцевины (W_in)');
       expect(i, greaterThan(-1));
       // Между label-ами лежат значение/единица строки W_in —
@@ -208,7 +209,7 @@ void main() {
 
     testWidgets('подзаголовки групп — цвет colorScheme.primary',
         (tester) async {
-      await detailTexts(tester, cylBeta(), isCone: false, isByArea: false);
+      await detailTexts(tester, cylBeta(), isCone: false, mode: CalcMode.byBeta);
       final primary = ThemeData.light().colorScheme.primary;
       for (final h in headers) {
         final t = tester.widget<Text>(find.text(h));
@@ -223,7 +224,7 @@ void main() {
         tester,
         CalcResult(pleatStatus: s, pitchInner: 12.34),
         isCone: false,
-        isByArea: false,
+        mode: CalcMode.byBeta,
       );
       expect(texts, contains('Шаг у сердцевины (W_in)'));
       final value = tester.widget<Text>(find.text('12.34'));

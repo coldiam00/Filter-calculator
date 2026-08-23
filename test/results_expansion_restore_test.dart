@@ -31,7 +31,7 @@ void main() {
       home: Scaffold(
         body: SingleChildScrollView(
           child:
-              ResultsView(result: result(), isCone: false, isByArea: false),
+              ResultsView(result: result(), isCone: false, mode: CalcMode.byBeta),
         ),
       ),
     ));

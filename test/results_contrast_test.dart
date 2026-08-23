@@ -46,7 +46,7 @@ void main() {
       themeMode: dark ? ThemeMode.dark : ThemeMode.light,
       home: Scaffold(
         body: SingleChildScrollView(
-          child: ResultsView(result: r, isCone: false, isByArea: false),
+          child: ResultsView(result: r, isCone: false, mode: CalcMode.byBeta),
         ),
       ),
     ));
@@ -106,7 +106,7 @@ void main() {
               pleatStatus: PleatStatus.ok,
             ),
             isCone: false,
-            isByArea: false,
+            mode: CalcMode.byBeta,
           ),
         ),
       ),

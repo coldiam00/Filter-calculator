@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 import '../data/catalog_store.dart';
 import '../data/product_card.dart';
 import '../data/size_photo_store.dart';
+import '../engine/calculator.dart';
 import 'fields.dart';
 
 /// Экран «База» (#80): список карточек продукта с миниатюрами фото.
@@ -82,10 +83,21 @@ class BaseScreenState extends State<BaseScreen> {
     return parts.join(' · ');
   }
 
-  String _modeTitle(ProductCard c) =>
-      c.modeIndex >= 0 && c.modeIndex < kModes.length
-          ? kModes[c.modeIndex].shortTitle
-          : '—';
+  /// Подпись режима карточки (#63): форма + водящее поле из
+  /// shape/entry. Карточка неизвестной этой версии формы не
+  /// пропадает молча — помечается недоступной.
+  String _modeTitle(ProductCard c) {
+    final shape = c.shapeEnum;
+    if (shape == null) return 'недоступна в этой версии';
+    final tabs = kModes.where((m) => m.shape == shape);
+    final tab = tabs.isEmpty ? null : tabs.first;
+    final entry = switch (c.entryEnum) {
+      CardEntry.area => drivingLabel(CalcMode.byArea),
+      CardEntry.count => drivingLabel(CalcMode.byN),
+      CardEntry.beta => drivingLabel(CalcMode.byBeta),
+    };
+    return '${tab?.shortTitle ?? '—'} · $entry';
+  }
 
   Future<void> _remove(ProductCard c) async {
     final confirmed = await showDialog<bool>(
@@ -205,7 +217,9 @@ class BaseScreenState extends State<BaseScreen> {
                         tooltip: 'Удалить карточку',
                         onPressed: () => _remove(c),
                       ),
-                      onTap: () => widget.onOpen(c),
+                      onTap: c.shapeEnum == null
+                          ? null // неизвестная форма — недоступна (#63)
+                          : () => widget.onOpen(c),
                     ),
                   );
                 },
