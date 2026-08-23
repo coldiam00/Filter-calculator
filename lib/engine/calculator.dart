@@ -13,8 +13,9 @@ import 'dart:math' as math;
 /// Форма картриджа.
 enum FilterShape { cylinder, cone }
 
-/// Режим расчёта: прямой (по β) или обратный (по целевой площади).
-enum CalcMode { byBeta, byArea }
+/// Режим расчёта: прямой (по β), обратный (по целевой площади)
+/// или по числу гофр N.
+enum CalcMode { byBeta, byArea, byN }
 
 /// Режим работы фильтра: импульсная продувка / статический (без продувки).
 enum WorkMode { pulse, static_ }
@@ -60,6 +61,9 @@ class CalcInputs {
 
   /// Целевая площадь фильтрации, м² (режим byArea).
   final double? targetArea;
+
+  /// Число гофр N, шт (режим byN).
+  final int? pleatCount;
 
   /// Толщина фильтровального полотна, мм (из справочника материалов).
   final double thickness;
@@ -126,6 +130,7 @@ class CalcInputs {
     this.dInBottom,
     this.beta,
     this.targetArea,
+    this.pleatCount,
     this.thickness = 0.6,
     this.capsHeight = 35,
     this.kEff = 1.0,
@@ -360,7 +365,7 @@ class FilterCalculator {
         // Excel Цилиндр_β!D31 — W = H / β
         pitchCalc = pleatHeight / beta;
       }
-    } else {
+    } else if (i.mode == CalcMode.byArea) {
       final a = i.targetArea;
       if (pleatHeight != null && workingLength != null && a != null && a > 0) {
         // Excel Цилиндр_S!D31 — W = H/√(K²−0.25), K = A·10⁶/(2·L_раб·π·D)
@@ -372,6 +377,16 @@ class FilterCalculator {
           pitchCalc = pleatHeight / math.sqrt(under);
         }
       }
+    } else if (i.mode == CalcMode.byN) {
+      final n = i.pleatCount;
+      if (n != null && n < 1) {
+        // Текст скопирован из блока floor-ступени ниже (не переписывать).
+        errors.add(
+            'НЕДОСТИЖИМО: меньше одной гофры на окружности — увеличьте β/площадь или диаметр');
+      } else if (pleatHeight != null && n != null && n >= 1) {
+        // Excel Цилиндр_β!D33 — в режиме по N расчётный шаг равен фактическому: floor-ступени нет
+        pitchCalc = math.pi * dCalc / n;
+      }
     }
 
     // --- Число гофр, фактический шаг, β ---
@@ -379,8 +394,12 @@ class FilterCalculator {
     double? pitchFact;
     double? betaFact;
     if (pitchCalc != null) {
-      // Excel Цилиндр_β!D32 — округлено ВНИЗ до целого
-      final n = (math.pi * dCalc / pitchCalc).floor();
+      // Excel Цилиндр_β!D32 — округлено ВНИЗ до целого;
+      // в режиме byN число гофр задано пользователем: обратный ход
+      // ⌊πD/(πD/N)⌋ на double не всегда возвращает N.
+      final n = i.mode == CalcMode.byN
+          ? i.pleatCount!
+          : (math.pi * dCalc / pitchCalc).floor();
       if (n < 1) {
         // В Excel этот случай падает в #DIV/0! — здесь понятное сообщение.
         errors.add(
