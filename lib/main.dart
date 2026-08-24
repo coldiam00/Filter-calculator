@@ -17,10 +17,10 @@ import 'data/size_catalog.dart' show kSizesWorkingFile;
 import 'data/size_photo_store.dart';
 import 'ui/about_screen.dart';
 import 'ui/base_screen.dart';
+import 'ui/calc_screen.dart';
 import 'ui/dust_screen.dart';
 import 'ui/fields.dart';
 import 'ui/materials_screen.dart';
-import 'ui/mode_screen.dart';
 import 'ui/settings_screen.dart';
 
 void main() {
@@ -108,21 +108,16 @@ class _HomeScreenState extends State<HomeScreen> {
   /// Ключ базы — для перезагрузки при открытии вкладки (#13).
   final GlobalKey<BaseScreenState> _baseKey = GlobalKey<BaseScreenState>();
 
-  /// Значения, подставленные из карточки: modeIndex → (ключ → значение).
-  final Map<int, Map<String, double>> _pendingValues = {};
-
-  /// Имена карточек, подставленные из базы (#80).
-  final Map<int, String> _pendingCardNames = {};
-
-  /// Счётчик для принудительного пересоздания экрана режима.
-  final Map<int, int> _resetCounter = {};
+  /// Ключ единого экрана расчёта (#88): открытие карточки из «Базы»
+  /// и заголовок AppBar (название выбранной формы).
+  final GlobalKey<CalcScreenState> _calcKey = GlobalKey<CalcScreenState>();
 
   /// Открытие карточки из «Базы» (#80): числовые условия уходят
-  /// в шину (подхватят все вкладки), локальные поля режима и константа C
-  /// на момент сохранения — через _pendingValues; нечисловые условия
-  /// (материал, режим, пыль, среда) — в шину явно.
-  /// Вкладка определяется формой карточки (#63); карточка неизвестной
-  /// этой версии формы не открывается (в «Базе» помечена недоступной).
+  /// в шину (подхватят все формы), локальные поля режима и константа C
+  /// на момент сохранения — через CalcScreen.openFromCard; нечисловые
+  /// условия (материал, режим, пыль, среда) — в шину явно.
+  /// Форма определяется карточкой (#63); карточка неизвестной этой
+  /// версии формы не открывается (в «Базе» помечена недоступной).
   void _openFromBase(ProductCard card) {
     final shape = card.shapeEnum;
     if (shape == null) return;
@@ -134,17 +129,13 @@ class _HomeScreenState extends State<HomeScreen> {
     _bus.update('workMode', card.workMode, this);
     _bus.update('aggressive', card.aggressive, this);
     _bus.update('dustType', card.dustType, this);
-    setState(() {
-      _pendingValues[modeIndex] = values;
-      _pendingCardNames[modeIndex] = card.name;
-      _resetCounter[modeIndex] = (_resetCounter[modeIndex] ?? 0) + 1;
-      _index = modeIndex;
-    });
+    _calcKey.currentState?.openFromCard(modeIndex, values, card.name);
+    setState(() => _index = 0);
   }
 
   void _onTabSelected(int i) {
     setState(() => _index = i);
-    if (i == kModes.length) {
+    if (i == 1) {
       // Вкладка «База»: перечитать список (#13).
       _baseKey.currentState?.reload();
     }
@@ -153,19 +144,17 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final pages = <Widget>[
-      for (var i = 0; i < kModes.length; i++)
-        ModeScreen(
-          key: ValueKey('mode_$i-${_resetCounter[i] ?? 0}'),
-          mode: kModes[i],
-          bus: _bus,
-          initialValues: _pendingValues.remove(i),
-          initialCardName: _pendingCardNames.remove(i),
-          constructionC: () => _settings.cFor(kModes[i].shape),
-          cards: _cards,
-          sizePhotos: _sizePhotos,
-          materials: _materials,
-          dust: _dust,
-        ),
+      CalcScreen(
+        key: _calcKey,
+        modes: kModes,
+        bus: _bus,
+        constructionCFor: _settings.cFor,
+        cards: _cards,
+        sizePhotos: _sizePhotos,
+        materials: _materials,
+        dust: _dust,
+        onShapeChanged: (_) => setState(() {}),
+      ),
       BaseScreen(
           key: _baseKey,
           cards: _cards,
@@ -175,8 +164,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title:
-            Text(_index < kModes.length ? kModes[_index].title : 'База'),
+        title: Text(_index == 0
+            ? kModes[_calcKey.currentState?.selectedIndex ?? 0].title
+            : 'База'),
         actions: [
           IconButton(
             icon: const Icon(Icons.menu_book_outlined),
@@ -225,9 +215,7 @@ class _HomeScreenState extends State<HomeScreen> {
         onDestinationSelected: _onTabSelected,
         destinations: const [
           NavigationDestination(
-              icon: Icon(Icons.crop_16_9), label: 'Цилиндр'),
-          NavigationDestination(
-              icon: Icon(Icons.change_history), label: 'Конус'),
+              icon: Icon(Icons.calculate_outlined), label: 'Расчёт'),
           NavigationDestination(
               icon: Icon(Icons.inventory_2_outlined), label: 'База'),
         ],

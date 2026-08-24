@@ -48,6 +48,10 @@ class CalcScreen extends StatefulWidget {
   /// Файловое хранилище фото типоразмеров (#61); null — лента фото скрыта.
   final SizePhotoStore? sizePhotos;
 
+  /// Выбранная форма изменилась (селектор или карточка из «Базы») —
+  /// для заголовка AppBar в main.dart.
+  final ValueChanged<int>? onShapeChanged;
+
   const CalcScreen({
     super.key,
     required this.modes,
@@ -57,6 +61,7 @@ class CalcScreen extends StatefulWidget {
     this.materials,
     this.dust,
     this.sizePhotos,
+    this.onShapeChanged,
   });
 
   @override
@@ -89,6 +94,12 @@ class CalcScreenState extends State<CalcScreen> {
       _resetCounter[modeIndex] = (_resetCounter[modeIndex] ?? 0) + 1;
       _index = modeIndex;
     });
+    widget.onShapeChanged?.call(modeIndex);
+  }
+
+  void _select(int i) {
+    setState(() => _index = i);
+    widget.onShapeChanged?.call(i);
   }
 
   /// Поместятся ли все подписи в сегменты без усечения: ширина считается
@@ -131,7 +142,7 @@ class CalcScreenState extends State<CalcScreen> {
                     value: i, label: Text(widget.modes[i].shortTitle)),
             ],
             selected: {_index},
-            onSelectionChanged: (s) => setState(() => _index = s.first),
+            onSelectionChanged: (s) => _select(s.first),
           );
         }
         return DropdownButton<int>(
@@ -142,7 +153,7 @@ class CalcScreenState extends State<CalcScreen> {
                   value: i, child: Text(widget.modes[i].shortTitle)),
           ],
           onChanged: (i) {
-            if (i != null) setState(() => _index = i);
+            if (i != null) _select(i);
           },
         );
       },
