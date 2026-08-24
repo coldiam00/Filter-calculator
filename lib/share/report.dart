@@ -124,60 +124,89 @@ class ReportBuilder {
     final bold = pw.Font.ttf(boldData);
 
     final doc = pw.Document();
+    // #92: pw.MultiPage вместо одностраничного pw.Page — содержимое
+    // (~1068 pt против полезных 762 pt на A4) больше не обрезается молча.
     doc.addPage(
-      pw.Page(
+      pw.MultiPage(
         pageFormat: PdfPageFormat.a4,
         margin: const pw.EdgeInsets.all(40),
-        build: (ctx) => pw.Column(
-          crossAxisAlignment: pw.CrossAxisAlignment.start,
-          children: [
-            pw.Text('КАЛЬКУЛЯТОР КАРТРИДЖНЫХ ФИЛЬТРОВ',
-                style: pw.TextStyle(font: bold, fontSize: 16)),
-            pw.SizedBox(height: 4),
-            pw.Text(
-                '${modeTitleFor(mode, calcMode)} · ${_dateFmt.format(DateTime.now())}',
-                style: pw.TextStyle(font: font, fontSize: 10)),
-            pw.SizedBox(height: 16),
-            pw.Text('Входные данные',
-                style: pw.TextStyle(font: bold, fontSize: 12)),
-            pw.SizedBox(height: 6),
-            _pdfTable(
-              font,
-              [
-                for (final f in _inputFields())
-                  [
-                    f.label,
-                    '${_num(values[f.key] ?? f.defaultValue)} ${f.unit}'
-                  ],
-                if (calcMode == CalcMode.byN)
-                  ['Режим ввода', drivingLabel(calcMode)],
-                for (final row in _conditionRows()) [row.$1, row.$2],
-              ],
-            ),
-            pw.SizedBox(height: 16),
-            pw.Text('Результат',
-                style: pw.TextStyle(font: bold, fontSize: 12)),
-            pw.SizedBox(height: 6),
-            if (result.errors.isNotEmpty)
-              pw.Text(result.errors.join('\n'),
-                  style: pw.TextStyle(font: font, color: PdfColors.red))
-            else ...[
-              _pdfTable(font, [
-                for (final row in _resultRows()) [row.$1, row.$2],
-              ]),
-              pw.SizedBox(height: 16),
-              pw.Text('Схема (не в масштабе)',
-                  style: pw.TextStyle(font: bold, fontSize: 12)),
-              pw.SizedBox(height: 6),
-              _pdfDiagram(font),
-            ],
-            pw.Spacer(),
-            pw.Text(
-                'Профиль гофры — треугольный. Скорость фильтрации по эффективной площади.',
-                style: pw.TextStyle(
-                    font: font, fontSize: 8, color: PdfColors.grey)),
-          ],
+        // pw.Spacer() в MultiPage не работает — нижняя подпись переехала
+        // в footer вместе с нумерацией «стр. N из M».
+        footer: (ctx) => pw.Container(
+          alignment: pw.Alignment.centerRight,
+          child: pw.Text(
+            'Профиль гофры — треугольный. Скорость фильтрации по '
+            'эффективной площади. · Стр. ${ctx.pageNumber} из ${ctx.pagesCount}',
+            style: pw.TextStyle(
+                font: font, fontSize: 8, color: PdfColors.grey),
+          ),
         ),
+        build: (ctx) => [
+          pw.Text('КАЛЬКУЛЯТОР КАРТРИДЖНЫХ ФИЛЬТРОВ',
+              style: pw.TextStyle(font: bold, fontSize: 16)),
+          pw.SizedBox(height: 4),
+          pw.Text(
+              '${modeTitleFor(mode, calcMode)} · ${_dateFmt.format(DateTime.now())}',
+              style: pw.TextStyle(font: font, fontSize: 10)),
+          pw.SizedBox(height: 16),
+          // Заголовок раздела — в одном Column с его содержимым: Column
+          // между страницами не разбивается, заголовок не повиснет
+          // последней строкой листа.
+          pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                pw.Text('Входные данные',
+                    style: pw.TextStyle(font: bold, fontSize: 12)),
+                pw.SizedBox(height: 6),
+                _pdfTable(
+                  font,
+                  [
+                    for (final f in _inputFields())
+                      [
+                        f.label,
+                        '${_num(values[f.key] ?? f.defaultValue)} ${f.unit}'
+                      ],
+                    if (calcMode == CalcMode.byN)
+                      ['Режим ввода', drivingLabel(calcMode)],
+                    for (final row in _conditionRows()) [row.$1, row.$2],
+                  ],
+                ),
+              ]),
+          pw.SizedBox(height: 16),
+          // #92: ошибки не отменяют остальное — блок ошибок, затем
+          // таблица результата и схема выводятся всегда.
+          if (result.errors.isNotEmpty) ...[
+            pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Text('Ошибки',
+                      style: pw.TextStyle(font: bold, fontSize: 12)),
+                  pw.SizedBox(height: 6),
+                  pw.Text(result.errors.join('\n'),
+                      style: pw.TextStyle(font: font, color: PdfColors.red)),
+                ]),
+            pw.SizedBox(height: 16),
+          ],
+          pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                pw.Text('Результат',
+                    style: pw.TextStyle(font: bold, fontSize: 12)),
+                pw.SizedBox(height: 6),
+                _pdfTable(font, [
+                  for (final row in _resultRows()) [row.$1, row.$2],
+                ]),
+              ]),
+          pw.SizedBox(height: 16),
+          pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                pw.Text('Схема (не в масштабе)',
+                    style: pw.TextStyle(font: bold, fontSize: 12)),
+                pw.SizedBox(height: 6),
+                _pdfDiagram(font),
+              ]),
+        ],
       ),
     );
     return doc.save();
