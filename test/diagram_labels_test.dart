@@ -118,13 +118,13 @@ void main() {
     }
 
     test('warning-пояснение не пересекает подписи', () {
-      // Строка «W_in < 2t + g …» рисуется в (16, bottom+50) высотой ~16.
-      // Проверяем через геометрию: все подписи выше этой строки.
+      // Строка «W_in < 2t + g …» рисуется в (16, bottom+56) высотой ~16
+      // (раскладка #93). Проверяем через геометрию: подписи выше неё.
       final rects = pleatLabelRects(
           size: pleatSize, result: rWarn, thickness: 0.9);
-      // bottom = высота - резерв warning (70): см. layout.
-      final bottom = pleatSize.height - 70;
-      final warnRow = Rect.fromLTWH(16, bottom + 50, 200, 16);
+      // bottom = высота - резерв warning (74): см. layout.
+      final bottom = pleatSize.height - 74;
+      final warnRow = Rect.fromLTWH(16, bottom + 56, 200, 16);
       for (final e in rects.entries) {
         expect(e.value.overlaps(warnRow), isFalse,
             reason: '${e.key} пересекает строку предупреждения');
