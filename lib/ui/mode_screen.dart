@@ -511,6 +511,15 @@ class _ModeScreenState extends State<ModeScreen>
   Future<void> _share() async {
     final result = _result;
     if (result == null) return; // расчёт не выполнен — делиться нечем
+    // #96: фото ленты (карточка + черновик, в её порядке) резолвятся
+    // в файлы здесь — ReportBuilder получает List<File>, а не имена
+    // и не SizePhotoStore.
+    final photoStore = widget.sizePhotos;
+    final photoFiles = <File>[
+      if (photoStore != null)
+        for (final name in _allPhotos) await photoStore.fileFor(name),
+    ];
+    if (!mounted) return; // await резолва фото — async gap
     final report = ReportBuilder(
       mode: widget.mode,
       calcMode: _drivingMode,
@@ -524,6 +533,7 @@ class _ModeScreenState extends State<ModeScreen>
       aggressive: _aggressive,
       sizeName: _selectedCard?.name,
       constructionC: _constructionCOverride ?? widget.constructionC?.call(),
+      photos: photoFiles,
     );
     final choice = await showModalBottomSheet<String>(
       context: context,

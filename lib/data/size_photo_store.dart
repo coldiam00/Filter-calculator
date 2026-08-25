@@ -20,13 +20,17 @@ Uint8List encodeSizePhoto(Uint8List bytes) {
   if (decoded == null) {
     throw const FormatException('Не распознан формат изображения');
   }
-  final resized = decoded.width > decoded.height
-      ? (decoded.width > SizePhotoStore.maxSide
-          ? img.copyResize(decoded, width: SizePhotoStore.maxSide)
-          : decoded)
-      : (decoded.height > SizePhotoStore.maxSide
-          ? img.copyResize(decoded, height: SizePhotoStore.maxSide)
-          : decoded);
+  // #96: EXIF-поворот запекается в пиксели ДО ресайза. Иначе выбор
+  // «ужимать по ширине или по высоте» делается по неповёрнутым сторонам,
+  // а PDF (и любой просмотрщик без EXIF) кладёт вертикальный снимок набок.
+  final oriented = img.bakeOrientation(decoded);
+  final resized = oriented.width > oriented.height
+      ? (oriented.width > SizePhotoStore.maxSide
+          ? img.copyResize(oriented, width: SizePhotoStore.maxSide)
+          : oriented)
+      : (oriented.height > SizePhotoStore.maxSide
+          ? img.copyResize(oriented, height: SizePhotoStore.maxSide)
+          : oriented);
   return img.encodeJpg(resized, quality: SizePhotoStore.jpegQuality);
 }
 

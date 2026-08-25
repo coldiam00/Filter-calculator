@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show rootBundle;
@@ -36,6 +37,13 @@ class ReportBuilder {
   final String? sizeName;
   final double? constructionC;
 
+  /// Фотографии изделия для раздела PDF (#96): файлы в порядке ленты на
+  /// экране (карточка + черновик). Резолвит вызывающий (_share) — здесь
+  /// ни имён файлов, ни SizePhotoStore нет. Текстовая сводка фото не
+  /// использует. Битый или удалённый файл пропускается при генерации
+  /// и не роняет отчёт.
+  final List<File> photos;
+
   const ReportBuilder({
     required this.mode,
     required this.calcMode,
@@ -49,6 +57,7 @@ class ReportBuilder {
     this.aggressive = false,
     this.sizeName,
     this.constructionC,
+    this.photos = const [],
   });
 
   static final _dateFmt = DateFormat('dd.MM.yyyy HH:mm');
@@ -123,13 +132,33 @@ class ReportBuilder {
     final font = pw.Font.ttf(fontData);
     final bold = pw.Font.ttf(boldData);
 
+    // Рамка снимка (#96): ширина — вся полезная ширина листа, высота —
+    // не более половины полезной высоты (требование «не более двух
+    // снимков на страницу»). Обе величины выводятся из формата страницы
+    // и полей, числом не пишутся (З2); MultiPage раскладывает детей
+    // ровно в этих constraints (multi_page.dart).
+    const pageFormat = PdfPageFormat.a4;
+    const margin = pw.EdgeInsets.all(40);
+    final photoMaxW = pageFormat.width - margin.horizontal;
+    final photoMaxH = (pageFormat.height - margin.vertical) / 2;
     final doc = pw.Document();
+    // #96: фото читаются и проверяются до сборки документа; битый или
+    // удалённый файл пропускается и не роняет отчёт (по образцу
+    // SizePhotoStore.addAll, где ошибка одного файла не роняет пачку).
+    final photoImages = <pw.MemoryImage>[];
+    for (final f in photos) {
+      try {
+        photoImages.add(pw.MemoryImage(await f.readAsBytes()));
+      } catch (_) {
+        // снимок пропускается, документ строится без него
+      }
+    }
     // #92: pw.MultiPage вместо одностраничного pw.Page — содержимое
     // (~1068 pt против полезных 762 pt на A4) больше не обрезается молча.
     doc.addPage(
       pw.MultiPage(
-        pageFormat: PdfPageFormat.a4,
-        margin: const pw.EdgeInsets.all(40),
+        pageFormat: pageFormat,
+        margin: margin,
         // pw.Spacer() в MultiPage не работает — нижняя подпись переехала
         // в footer вместе с нумерацией «стр. N из M».
         footer: (ctx) => pw.Container(
@@ -141,75 +170,103 @@ class ReportBuilder {
                 font: font, fontSize: 8, color: PdfColors.grey),
           ),
         ),
-        build: (ctx) => [
-          pw.Text('КАЛЬКУЛЯТОР КАРТРИДЖНЫХ ФИЛЬТРОВ',
-              style: pw.TextStyle(font: bold, fontSize: 16)),
-          pw.SizedBox(height: 4),
-          pw.Text(
-              '${modeTitleFor(mode, calcMode)} · ${_dateFmt.format(DateTime.now())}',
-              style: pw.TextStyle(font: font, fontSize: 10)),
-          pw.SizedBox(height: 16),
-          // Заголовок раздела — в одном Column с его содержимым: Column
-          // между страницами не разбивается, заголовок не повиснет
-          // последней строкой листа.
-          pw.Column(
-              crossAxisAlignment: pw.CrossAxisAlignment.start,
-              children: [
-                pw.Text('Входные данные',
-                    style: pw.TextStyle(font: bold, fontSize: 12)),
-                pw.SizedBox(height: 6),
-                _pdfTable(
-                  font,
-                  [
-                    for (final f in _inputFields())
-                      [
-                        f.label,
-                        '${_num(values[f.key] ?? f.defaultValue)} ${f.unit}'
-                      ],
-                    if (calcMode == CalcMode.byN)
-                      ['Режим ввода', drivingLabel(calcMode)],
-                    for (final row in _conditionRows()) [row.$1, row.$2],
-                  ],
-                ),
-              ]),
-          pw.SizedBox(height: 16),
-          // #92: ошибки не отменяют остальное — блок ошибок, затем
-          // таблица результата и схема выводятся всегда.
-          if (result.errors.isNotEmpty) ...[
+        build: (ctx) {
+          return [
+            pw.Text('КАЛЬКУЛЯТОР КАРТРИДЖНЫХ ФИЛЬТРОВ',
+                style: pw.TextStyle(font: bold, fontSize: 16)),
+            pw.SizedBox(height: 4),
+            pw.Text(
+                '${modeTitleFor(mode, calcMode)} · ${_dateFmt.format(DateTime.now())}',
+                style: pw.TextStyle(font: font, fontSize: 10)),
+            pw.SizedBox(height: 16),
             pw.Column(
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
-                  pw.Text('Ошибки',
+                  pw.Text('Входные данные',
                       style: pw.TextStyle(font: bold, fontSize: 12)),
                   pw.SizedBox(height: 6),
-                  pw.Text(result.errors.join('\n'),
-                      style: pw.TextStyle(font: font, color: PdfColors.red)),
+                  _pdfTable(
+                    font,
+                    [
+                      for (final f in _inputFields())
+                        [
+                          f.label,
+                          '${_num(values[f.key] ?? f.defaultValue)} ${f.unit}'
+                        ],
+                      if (calcMode == CalcMode.byN)
+                        ['Режим ввода', drivingLabel(calcMode)],
+                      for (final row in _conditionRows()) [row.$1, row.$2],
+                    ],
+                  ),
                 ]),
             pw.SizedBox(height: 16),
-          ],
-          pw.Column(
-              crossAxisAlignment: pw.CrossAxisAlignment.start,
-              children: [
-                pw.Text('Результат',
-                    style: pw.TextStyle(font: bold, fontSize: 12)),
-                pw.SizedBox(height: 6),
-                _pdfTable(font, [
-                  for (final row in _resultRows()) [row.$1, row.$2],
+            // #92: ошибки не отменяют остальное — блок ошибок, затем
+            // таблица результата и схема выводятся всегда.
+            if (result.errors.isNotEmpty) ...[
+              pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.Text('Ошибки',
+                        style: pw.TextStyle(font: bold, fontSize: 12)),
+                    pw.SizedBox(height: 6),
+                    pw.Text(result.errors.join('\n'),
+                        style: pw.TextStyle(font: font, color: PdfColors.red)),
+                  ]),
+              pw.SizedBox(height: 16),
+            ],
+            pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Text('Результат',
+                      style: pw.TextStyle(font: bold, fontSize: 12)),
+                  pw.SizedBox(height: 6),
+                  _pdfTable(font, [
+                    for (final row in _resultRows()) [row.$1, row.$2],
+                  ]),
                 ]),
-              ]),
-          pw.SizedBox(height: 16),
-          pw.Column(
-              crossAxisAlignment: pw.CrossAxisAlignment.start,
-              children: [
-                pw.Text('Схема (не в масштабе)',
-                    style: pw.TextStyle(font: bold, fontSize: 12)),
-                pw.SizedBox(height: 6),
-                _pdfDiagram(font),
-              ]),
-        ],
+            pw.SizedBox(height: 16),
+            pw.Column(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Text('Схема (не в масштабе)',
+                      style: pw.TextStyle(font: bold, fontSize: 12)),
+                  pw.SizedBox(height: 6),
+                  _pdfDiagram(font),
+                ]),
+            // #96: раздел только в PDF (в текстовую сводку фото не идут —
+            // голдены #63 побайтовые); при отсутствии снимков раздел
+            // не выводится вовсе.
+            if (photoImages.isNotEmpty) ...[
+              pw.SizedBox(height: 16),
+              pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.Text('Фотографии изделия',
+                        style: pw.TextStyle(font: bold, fontSize: 12)),
+                    pw.SizedBox(height: 6),
+                    for (final image in photoImages)
+                      _pdfPhoto(image, photoMaxW, photoMaxH),
+                  ]),
+            ],
+          ];
+        },
       ),
     );
     return doc.save();
+  }
+
+  /// Снимок для раздела «Фотографии изделия» (#96): по ширине листа
+  /// с сохранением пропорций, высота ограничена [maxH]. JPEG вставляется
+  /// пакетом как есть, без перекодирования (файл уже ужат до 1920 px
+  /// при сохранении в SizePhotoStore).
+  pw.Widget _pdfPhoto(pw.MemoryImage image, double maxW, double maxH) {
+    final iw = (image.width ?? 1).toDouble();
+    final ih = (image.height ?? 1).toDouble();
+    final scale = math.min(maxW / iw, maxH / ih);
+    return pw.Padding(
+      padding: const pw.EdgeInsets.only(bottom: 8),
+      child: pw.Image(image, width: iw * scale, height: ih * scale),
+    );
   }
 
   pw.Widget _pdfTable(pw.Font font, List<List<String>> rows) {
