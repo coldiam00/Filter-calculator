@@ -514,6 +514,13 @@ Map<String, Rect> sectionLabelRects({
 
 /// Фрагмент профиля гофры: треугольный профиль в развёртке (#30).
 /// Объясняет контроль смыкания складок: W_in у сердцевины против 2t+g.
+///
+/// Раскладка подписей (#93, макет docs/Раскладка-профиля-гофры.svg):
+/// H — слева (вертикальная размерная), W_факт — сверху между вершинами
+/// второй ячейки, W_in — снизу между корнями той же ячейки, t — справа
+/// выноской с жирной точкой на последней грани. Поля под подписи
+/// зарезервированы заранее, зигзаг рисуется внутри оставшегося поля;
+/// периодов не меньше 4.
 class _PleatPainter extends CustomPainter {
   final ColorScheme scheme;
   final CalcResult? result;
@@ -527,80 +534,125 @@ class _PleatPainter extends CustomPainter {
     this.focusedKey,
   });
 
-  static const _left = 16.0;
-  static const _topDimPad = 22.0;
+  static const _left = 48.0; // резерв слева: подпись H + размерная + выносные
+  static const _right = 100.0; // резерв справа под выноску t
+  static const _wFactDimY = 20.0; // размерная W_факт (подпись выше, 0..16)
+  static const _top = 28.0; // верх зигзага: размерная + выносные с зазором
+  static const _dotRadius = 4.5; // жирная точка t на грани (#93)
 
-  /// Раскладка гофры — единая для paint и хит-теста.
-  /// Нижний резерв (#58): ряд W_in (линия +8, подпись сбоку от неё),
-  /// ряд W_факт (линия +26, подпись +30..~46); при предупреждении
-  /// ядра — ещё строка пояснения (+50..~66). Раньше резерв был
-  /// фиксированным (78), и подписи уезжали за нижний край холста
-  /// и наезжали на строку предупреждения.
+  /// Раскладка гофры — единая для paint, хит-теста и тестов геометрии.
+  /// Нижний резерв: выносные W_in (+4..+38), размерная +30, подпись
+  /// +34..~50; при предупреждении ядра — ещё строка пояснения (+56..~72).
   ({
     Path path,
+    List<Offset> points,
     double bottom,
+    int periods,
     Map<String, Rect> zones,
     Map<String, (Offset, Offset, Offset)> dims,
+    Map<String, List<(Offset, Offset)>> extensions,
+    Offset tDot,
+    Offset tElbow,
+    Offset tStubEnd,
   }) layout(Size size) {
     final hVal = (result?.pleatHeight ?? 1).abs();
     final wFact = (result?.pitchFact ?? 1).abs();
-    final wIn = (result?.pitchInner ?? wFact).abs();
 
     // Пропорции: H/W клипится в коридор — глубокая гофра выглядит глубокой.
     final ratio = clampToCorridor(hVal / (wFact == 0 ? 1 : wFact));
-    final top = _topDimPad + 10;
     final warning = result?.pleatStatus == PleatStatus.warning;
-    final drawH = size.height - top - (warning ? 70 : 50);
-    final pitchPx = drawH / ratio;
-    final bottom = top + drawH;
+    final bottom = size.height - (warning ? 74 : 54);
+    final drawH = bottom - _top;
+    final fieldW = size.width - _left - _right;
+    // Не менее 4 полных периодов (#93): при мелкой гофре шаг сжимается
+    // до ширины поля (схема и так «не в масштабе»).
+    var pitchPx = drawH / ratio;
+    if (pitchPx > fieldW / 4) pitchPx = fieldW / 4;
+    final n = (fieldW / pitchPx).floor().clamp(4, 6);
 
-    // Треугольный профиль: 4 гофры.
+    // Треугольный профиль: вершины сверху, корни снизу, n периодов.
+    final points = <Offset>[Offset(_left, bottom)];
     final path = Path()..moveTo(_left, bottom);
-    final n = ((size.width - _left * 2) / pitchPx).floor().clamp(2, 6);
     for (var i = 0; i < n; i++) {
-      final x0 = _left + pitchPx * i;
+      final peak = Offset(_left + pitchPx * (i + 0.5), _top);
+      final root = Offset(_left + pitchPx * (i + 1), bottom);
+      points.addAll([peak, root]);
       path
-        ..lineTo(x0 + pitchPx / 2, top)
-        ..lineTo(x0 + pitchPx, bottom);
+        ..lineTo(peak.dx, peak.dy)
+        ..lineTo(root.dx, root.dy);
     }
 
-    // W_in — суженный шаг у сердцевины (реальная пропорция к W_факт).
-    final inRatio =
-        wFact == 0 ? 1.0 : (wIn / wFact).clamp(0.0, 1.0);
-    final wInPx = pitchPx * inRatio;
-    final valleyX = _left + pitchPx; // первая впадина
+    // Вторая ячейка (#93): не крайняя, чтобы выносные не столкнулись
+    // с H слева и выноской t справа. W_факт — между вершинами,
+    // W_in — между корнями той же ячейки (как в макете SVG).
+    final peak1x = _left + pitchPx * 1.5;
+    final peak2x = _left + pitchPx * 2.5;
+    final root1x = _left + pitchPx * 2;
+    final root2x = _left + pitchPx * 3;
+    final wInDimY = bottom + 30;
 
+    final hDimX = _left - 14;
     final dims = <String, (Offset, Offset, Offset)>{
       'H': (
-        Offset(_left + pitchPx * 0.5 + 14, top),
-        Offset(_left + pitchPx * 0.5 + 14, bottom),
-        Offset(_left + pitchPx * 0.5 + 18, top + drawH / 2 - 6),
+        Offset(hDimX, _top),
+        Offset(hDimX, bottom),
+        Offset(hDimX - 8, (_top + bottom) / 2), // правый край / середина
       ),
       'W_факт': (
-        Offset(_left, bottom + 26),
-        Offset(_left + pitchPx, bottom + 26),
-        Offset(_left + pitchPx / 2 - 24, bottom + 30),
+        Offset(peak1x, _wFactDimY),
+        Offset(peak2x, _wFactDimY),
+        Offset((peak1x + peak2x) / 2, _wFactDimY - 4), // низ подписи / центр
       ),
       'W_in': (
-        Offset(valleyX - wInPx / 2, bottom + 8),
-        Offset(valleyX + wInPx / 2, bottom + 8),
-        // Подпись справа от короткой линии (#58): нижний ряд занят W_факт.
-        Offset(valleyX + wInPx / 2 + 6, bottom + 4),
-      ),
-      't': (
-        Offset(_left + pitchPx * 1.5 + 6, top + 10),
-        Offset(_left + pitchPx * 1.5 + 20, top + drawH * 0.45),
-        Offset(_left + pitchPx * 1.5 + 24, top + drawH * 0.25),
+        Offset(root1x, wInDimY),
+        Offset(root2x, wInDimY),
+        Offset((root1x + root2x) / 2, wInDimY + 4), // верх подписи / центр
       ),
     };
+
+    // Выносные линии: тоньше размерных, с зазором 4 от контура (#93).
+    final extensions = <String, List<(Offset, Offset)>>{
+      'H': [
+        (Offset(_left + pitchPx * 0.5 - 4, _top), Offset(hDimX - 8, _top)),
+        (Offset(_left + pitchPx - 4, bottom), Offset(hDimX - 8, bottom)),
+      ],
+      'W_факт': [
+        (Offset(peak1x, _top - 4), Offset(peak1x, _wFactDimY - 8)),
+        (Offset(peak2x, _top - 4), Offset(peak2x, _wFactDimY - 8)),
+      ],
+      'W_in': [
+        (Offset(root1x, bottom + 4), Offset(root1x, wInDimY + 8)),
+        (Offset(root2x, bottom + 4), Offset(root2x, wInDimY + 8)),
+      ],
+    };
+
+    // t: жирная точка на середине последней (правой) наклонной грани,
+    // выноска вправо-вверх с горизонтальной полочкой (#93).
+    final tDot = Offset(_left + pitchPx * (n - 0.25), (_top + bottom) / 2);
+    final tElbow = tDot + const Offset(60, -25);
+    final tStubEnd = tElbow + const Offset(18, 0);
+
     return (
       path: path,
+      points: points,
       bottom: bottom,
+      periods: n,
       zones: {
         for (final e in dims.entries)
           e.key: Rect.fromPoints(e.value.$1, e.value.$2).inflate(14),
+        // Зона t: точка + ломаная выноски + место под подпись справа.
+        't': Rect.fromLTRB(
+          tDot.dx - 14,
+          tElbow.dy - 14,
+          tStubEnd.dx + 30,
+          tDot.dy + 14,
+        ),
       },
       dims: dims,
+      extensions: extensions,
+      tDot: tDot,
+      tElbow: tElbow,
+      tStubEnd: tStubEnd,
     );
   }
 
@@ -626,25 +678,44 @@ class _PleatPainter extends CustomPainter {
 
     final warning = result?.pleatStatus == PleatStatus.warning;
     final labels = labelRects(size);
+
+    // Выносные линии — тоньше размерных, нейтральные (#93).
+    final extPaint = Paint()
+      ..color = scheme.outlineVariant
+      ..strokeWidth = 0.8;
+    for (final lines in g.extensions.values) {
+      for (final (a, b) in lines) {
+        canvas.drawLine(a, b, extPaint);
+      }
+    }
+
+    // Размерные линии со стрелками (макет #93).
     for (final e in g.dims.entries) {
-      final isFocus = e.key == 't' && focusedKey == 'thickness';
       final isError = e.key == 'W_in' && warning;
-      final color = isError
-          ? scheme.error
-          : isFocus
-              ? scheme.primary
-              : scheme.onSurfaceVariant;
+      final color = isError ? scheme.error : scheme.onSurfaceVariant;
       final paint = Paint()
         ..color = color
-        ..strokeWidth = isFocus ? 3.0 : 1.2;
-      canvas.drawLine(e.value.$1, e.value.$2, paint);
-      final dir = e.value.$2 - e.value.$1;
-      final perp =
-          dir.dy.abs() > dir.dx.abs() ? const Offset(4, 0) : const Offset(0, 4);
-      canvas.drawLine(e.value.$1 - perp, e.value.$1 + perp, paint);
-      canvas.drawLine(e.value.$2 - perp, e.value.$2 + perp, paint);
+        ..strokeWidth = 1.2;
+      _drawArrowLine(canvas, paint, e.value.$1, e.value.$2);
       labels[e.key]!.$1.paint(canvas, labels[e.key]!.$2.topLeft);
     }
+
+    // t: жирная точка на грани + выноска с полочкой + подпись (#93).
+    final isFocus = focusedKey == 'thickness';
+    final tPaint = Paint()
+      ..color = isFocus ? scheme.primary : scheme.onSurfaceVariant
+      ..strokeWidth = isFocus ? 3.0 : 1.2;
+    canvas
+      ..drawLine(g.tDot, g.tElbow, tPaint)
+      ..drawLine(g.tElbow, g.tStubEnd, tPaint);
+    canvas.drawCircle(
+        g.tDot,
+        _dotRadius,
+        Paint()
+          ..color = scheme.outline // основной цвет линий схемы (#93)
+          ..style = PaintingStyle.fill);
+    labels['t']!.$1.paint(canvas, labels['t']!.$2.topLeft);
+
     // Пояснение контроля смыкания при предупреждении ядра — своей
     // строкой ниже подписей (#58): резерв учтён в layout.
     if (warning) {
@@ -654,20 +725,21 @@ class _PleatPainter extends CustomPainter {
           style: TextStyle(color: scheme.error, fontSize: 12),
         ),
         textDirection: TextDirection.ltr,
-      )..layout(maxWidth: size.width - _left * 2);
-      tp.paint(canvas, Offset(_left, g.bottom + 50));
+      )..layout(maxWidth: size.width - 32);
+      tp.paint(canvas, Offset(16, g.bottom + 56));
     }
   }
 
-  /// Подписи размеров гофры: измеренный TextPainter и Rect, зажатый
-  /// в холст (#58). W_факт центрируется по своей размерной линии.
+  /// Подписи размеров гофры: измеренный TextPainter и Rect (#58, #93):
+  /// H — слева от зигзага, W_факт — сверху, W_in — снизу, t — справа
+  /// у полочки выноски.
   Map<String, (TextPainter, Rect)> labelRects(Size size) {
     final g = layout(size);
     final warning = result?.pleatStatus == PleatStatus.warning;
     final labels = <String, (TextPainter, Rect)>{};
-    for (final e in g.dims.entries) {
-      final isFocus = e.key == 't' && focusedKey == 'thickness';
-      final isError = e.key == 'W_in' && warning;
+    for (final key in ['H', 'W_факт', 'W_in', 't']) {
+      final isFocus = key == 't' && focusedKey == 'thickness';
+      final isError = key == 'W_in' && warning;
       final color = isError
           ? scheme.error
           : isFocus
@@ -675,7 +747,7 @@ class _PleatPainter extends CustomPainter {
               : scheme.onSurfaceVariant;
       final tp = TextPainter(
         text: TextSpan(
-          text: e.key,
+          text: key,
           style: TextStyle(
             color: color,
             fontSize: 12,
@@ -685,13 +757,40 @@ class _PleatPainter extends CustomPainter {
         ),
         textDirection: TextDirection.ltr,
       )..layout(maxWidth: size.width);
-      final at = e.key == 'W_факт'
-          ? Offset((e.value.$1.dx + e.value.$2.dx) / 2 - tp.width / 2,
-              e.value.$3.dy)
-          : e.value.$3;
-      labels[e.key] = (tp, _clampedToCanvas(at, tp.size, size));
+      final at = switch (key) {
+        // $3 — (правый край, середина): подпись левее размерной линии.
+        'H' => Offset(g.dims[key]!.$3.dx - tp.width,
+            g.dims[key]!.$3.dy - tp.height / 2),
+        // $3 — (центр, низ): подпись над размерной линией.
+        'W_факт' => Offset(g.dims[key]!.$3.dx - tp.width / 2,
+            g.dims[key]!.$3.dy - tp.height),
+        // $3 — (центр, верх): подпись под размерной линией.
+        'W_in' =>
+          Offset(g.dims[key]!.$3.dx - tp.width / 2, g.dims[key]!.$3.dy),
+        // t: справа от полочки выноски, по её высоте.
+        _ => Offset(g.tStubEnd.dx + 6, g.tStubEnd.dy - tp.height / 2),
+      };
+      labels[key] = (tp, _clampedToCanvas(at, tp.size, size));
     }
     return labels;
+  }
+
+  /// Размерная линия со стрелками на концах (макет #93).
+  static void _drawArrowLine(Canvas canvas, Paint paint, Offset a, Offset b) {
+    canvas.drawLine(a, b, paint);
+    const wing = 6.0;
+    const cos30 = 0.8660254, sin30 = 0.5;
+    for (final (tip, from) in [(a, b), (b, a)]) {
+      final d = tip - from;
+      if (d.distance == 0) continue;
+      final u = d / d.distance;
+      final w1 =
+          Offset(u.dx * cos30 - u.dy * sin30, u.dx * sin30 + u.dy * cos30);
+      final w2 =
+          Offset(u.dx * cos30 + u.dy * sin30, -u.dx * sin30 + u.dy * cos30);
+      canvas.drawLine(tip, tip + w1 * wing, paint);
+      canvas.drawLine(tip, tip + w2 * wing, paint);
+    }
   }
 
   @override
@@ -717,3 +816,36 @@ Map<String, Rect> pleatLabelRects({
       thickness: thickness,
       focusedKey: focusedKey,
     ).labelRects(size).map((k, v) => MapEntry(k, v.$2));
+
+/// Геометрия фрагмента гофры (#93) — чистая раскладка для тестов:
+/// Rect-ы подписей, точки ломаной зигзага, число периодов, жирная
+/// точка t и ломаная её выноски. Цвета на геометрию не влияют.
+({
+  Map<String, Rect> labels,
+  List<Offset> zigzag,
+  int periods,
+  Offset tDot,
+  Offset tElbow,
+  Offset tStubEnd,
+}) pleatGeometry({
+  required Size size,
+  CalcResult? result,
+  double? thickness,
+  String? focusedKey,
+}) {
+  final p = _PleatPainter(
+    scheme: const ColorScheme.light(),
+    result: result,
+    thickness: thickness,
+    focusedKey: focusedKey,
+  );
+  final g = p.layout(size);
+  return (
+    labels: p.labelRects(size).map((k, v) => MapEntry(k, v.$2)),
+    zigzag: g.points,
+    periods: g.periods,
+    tDot: g.tDot,
+    tElbow: g.tElbow,
+    tStubEnd: g.tStubEnd,
+  );
+}
