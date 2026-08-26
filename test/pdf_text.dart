@@ -10,10 +10,16 @@ import 'dart:typed_data';
 /// объект → (FlateDecode) → ToUnicode-карты шрифтов → контент-потоки
 /// страниц (операторы Tj/TJ) → unicode-строки по порядку страниц.
 class PdfTextExtract {
-  PdfTextExtract._(this.pages);
+  PdfTextExtract._(this.pages, this.imagePlacements);
 
   /// Текст каждой страницы по порядку (порядок — из /Kids корня /Pages).
   final List<String> pages;
+
+  /// Нарисованные растровые изображения по страницам (#101): для каждой
+  /// страницы — список размеров (pt) в том порядке, в котором картинки
+  /// рисуются контент-потоком (`w 0 0 h x y cm /ImN Do`). Нужен тестам
+  /// раскладки фото: сколько снимков на странице и в каком размере.
+  final List<List<(double, double)>> imagePlacements;
 
   int get pageCount => pages.length;
 
@@ -91,6 +97,7 @@ class PdfTextExtract {
 
     // --- Текст контент-потоков каждой страницы ---
     final pages = <String>[];
+    final placements = <List<(double, double)>>[];
     for (final p in pageNums) {
       final page = objs[p];
       if (page == null) continue;
@@ -108,15 +115,34 @@ class PdfTextExtract {
         if (single != null) contents.add(int.parse(single));
       }
       final buf = StringBuffer();
+      final pagePlacements = <(double, double)>[];
       for (final c in contents) {
         final st = objs[c]?.streamText;
-        if (st != null) buf.writeln(_decodeContent(st, fontCMaps));
+        if (st != null) {
+          buf.writeln(_decodeContent(st, fontCMaps));
+          pagePlacements.addAll(_decodeImagePlacements(st));
+        }
       }
       // Текст в PDF идёт пословно отдельными Tj — схлопываем пробелы,
       // чтобы подписи/значения были непрерывными подстроками.
       pages.add(buf.toString().replaceAll(RegExp(r'\s+'), ' ').trim());
+      placements.add(pagePlacements);
     }
-    return PdfTextExtract._(pages);
+    return PdfTextExtract._(pages, placements);
+  }
+
+  /// Контент-поток → размеры нарисованных растровых изображений (#101):
+  /// матрица `a b c d e f cm`, непосредственно предшествующая `/X Do`
+  /// (пакет pdf всегда рисует картинку как `q w 0 0 h x y cm /ImN Do Q`),
+  /// даёт нарисованные ширину и высоту в pt: (a, d).
+  static List<(double, double)> _decodeImagePlacements(String content) {
+    final re = RegExp(
+        r'([\d.+-]+)\s+[\d.+-]+\s+[\d.+-]+\s+([\d.+-]+)\s+[\d.+-]+\s+'
+        r'[\d.+-]+\s+cm\s*/\w+\s+Do');
+    return [
+      for (final m in re.allMatches(content))
+        (double.parse(m.group(1)!), double.parse(m.group(2)!)),
+    ];
   }
 
   static _Obj _splitStream(String body) {
