@@ -62,6 +62,21 @@ class ReportBuilder {
 
   static final _dateFmt = DateFormat('dd.MM.yyyy HH:mm');
 
+  /// Отступ под каждым снимком раздела «Фотографии изделия» (#96).
+  /// Единственный источник значения: используется и в [_pdfPhoto], и
+  /// в бюджете высоты снимка (#101) — второй литерал запрещён (З2).
+  static const double _photoGap = 8;
+
+  /// Размер шрифта нижней подписи страницы (footer). Единый источник
+  /// для стиля подписи и расчёта её высоты в бюджете снимков (#101).
+  static const double _footerFontSize = 8;
+
+  /// Размер шрифта и отступ под заголовком раздела «Фотографии
+  /// изделия». Единый источник для самого заголовка и бюджета высоты
+  /// снимков (#101): заголовок съедает бюджет первой страницы раздела.
+  static const double _photoHeaderFontSize = 12;
+  static const double _photoHeaderGap = 6;
+
   /// Поля ввода для раздела «Исходные данные» (#63): все поля режима,
   /// кроме неводящих полей тройки β/A/N — порядок и подписи полей
   /// сохраняются, поэтому для byBeta/byArea текст совпадает с 2.1.1.
@@ -98,12 +113,14 @@ class ReportBuilder {
       b.writeln('  ${row.$1}: ${row.$2}');
     }
     b.writeln();
+    // #99: ошибки не отменяют блок результата — как в PDF с #92,
+    // где при непустых errors печатаются и ошибки, и таблица.
     if (result.errors.isNotEmpty) {
       b.writeln('ОШИБКИ:');
       for (final e in result.errors) {
         b.writeln('  $e');
       }
-      return b.toString();
+      b.writeln();
     }
     b.writeln('РЕЗУЛЬТАТ:');
     for (final row in _resultRows()) {
@@ -132,15 +149,35 @@ class ReportBuilder {
     final font = pw.Font.ttf(fontData);
     final bold = pw.Font.ttf(boldData);
 
-    // Рамка снимка (#96): ширина — вся полезная ширина листа, высота —
-    // не более половины полезной высоты (требование «не более двух
-    // снимков на страницу»). Обе величины выводятся из формата страницы
-    // и полей, числом не пишутся (З2); MultiPage раскладывает детей
+    // Рамка снимка (#96/#101): ширина — вся полезная ширина листа,
+    // высота — половина ФАКТИЧЕСКИ доступной высоты страницы раздела
+    // (требование «не более двух снимков на страницу» должно
+    // выполняться, а не быть декларацией). Из бюджета вычитаются:
+    //  - footer — есть на каждой странице; высота его единственной
+    //    строки выводится из метрик того же шрифта и [_footerFontSize];
+    //  - заголовок раздела «Фотографии изделия» с отступом под ним —
+    //    он съедает бюджет первой страницы раздела: без этого вычета
+    //    два снимка сошлись бы на второй странице и не сошлись на
+    //    первой;
+    //  - отступы под снимками ([_photoGap], тот же, что в _pdfPhoto).
+    // Числом ничего не пишется (З2); MultiPage раскладывает детей
     // ровно в этих constraints (multi_page.dart).
     const pageFormat = PdfPageFormat.a4;
     const margin = pw.EdgeInsets.all(40);
     final photoMaxW = pageFormat.width - margin.horizontal;
-    final photoMaxH = (pageFormat.height - margin.vertical) / 2;
+    // Высота строки — из hhea-метрик того же TTF (теми же значениями
+    // пользуется сам пакет в PdfTtfFont), числом не пишется (З2).
+    double lineH(TtfParser f, double fontSize) =>
+        (f.ascent - f.descent) / f.unitsPerEm * fontSize;
+    final footerH = lineH(TtfParser(fontData), _footerFontSize);
+    final photoHeaderH =
+        lineH(TtfParser(boldData), _photoHeaderFontSize) + _photoHeaderGap;
+    final photoMaxH = (pageFormat.height -
+            margin.vertical -
+            footerH -
+            photoHeaderH -
+            2 * _photoGap) /
+        2;
     final doc = pw.Document();
     // #96: фото читаются и проверяются до сборки документа; битый или
     // удалённый файл пропускается и не роняет отчёт (по образцу
@@ -167,7 +204,7 @@ class ReportBuilder {
             'Профиль гофры — треугольный. Скорость фильтрации по '
             'эффективной площади. · Стр. ${ctx.pageNumber} из ${ctx.pagesCount}',
             style: pw.TextStyle(
-                font: font, fontSize: 8, color: PdfColors.grey),
+                font: font, fontSize: _footerFontSize, color: PdfColors.grey),
           ),
         ),
         build: (ctx) {
@@ -242,8 +279,9 @@ class ReportBuilder {
                   crossAxisAlignment: pw.CrossAxisAlignment.start,
                   children: [
                     pw.Text('Фотографии изделия',
-                        style: pw.TextStyle(font: bold, fontSize: 12)),
-                    pw.SizedBox(height: 6),
+                        style: pw.TextStyle(
+                            font: bold, fontSize: _photoHeaderFontSize)),
+                    pw.SizedBox(height: _photoHeaderGap),
                     for (final image in photoImages)
                       _pdfPhoto(image, photoMaxW, photoMaxH),
                   ]),
@@ -256,15 +294,17 @@ class ReportBuilder {
   }
 
   /// Снимок для раздела «Фотографии изделия» (#96): по ширине листа
-  /// с сохранением пропорций, высота ограничена [maxH]. JPEG вставляется
-  /// пакетом как есть, без перекодирования (файл уже ужат до 1920 px
-  /// при сохранении в SizePhotoStore).
+  /// с сохранением пропорций, высота ограничена [maxH]; масштаб
+  /// ограничен единицей (#101) — снимок уже полезной ширины листа не
+  /// растягивается и не мылится. JPEG вставляется пакетом как есть,
+  /// без перекодирования (файл уже ужат до 1920 px при сохранении
+  /// в SizePhotoStore).
   pw.Widget _pdfPhoto(pw.MemoryImage image, double maxW, double maxH) {
     final iw = (image.width ?? 1).toDouble();
     final ih = (image.height ?? 1).toDouble();
-    final scale = math.min(maxW / iw, maxH / ih);
+    final scale = math.min(1.0, math.min(maxW / iw, maxH / ih));
     return pw.Padding(
-      padding: const pw.EdgeInsets.only(bottom: 8),
+      padding: const pw.EdgeInsets.only(bottom: _photoGap),
       child: pw.Image(image, width: iw * scale, height: ih * scale),
     );
   }
