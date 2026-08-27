@@ -14,7 +14,10 @@ class CartridgeSize {
   final String name;
 
   /// Форма изделия: цилиндр или конус.
-  final FilterShape shape;
+  /// null — запись сохранена более новой версией приложения с формой,
+  /// неизвестной этой сборке (#87): разбор не падает, запись недоступна
+  /// (не подставляется в расчёт).
+  final FilterShape? shape;
 
   /// Высота картриджа L и высота крышек суммарная h, мм.
   final double height, capsHeight;
@@ -64,7 +67,13 @@ class CartridgeSize {
 
   factory CartridgeSize.fromJson(Map<String, dynamic> j) => CartridgeSize(
         name: j['name'] as String,
-        shape: FilterShape.values.byName(j['shape'] as String),
+        // Форма — строкой; незнакомое значение (запись из будущей версии)
+        // → null, а не исключение (#87). Образец — ProductCard.shapeEnum.
+        shape: switch (j['shape'] as String?) {
+          'cylinder' => FilterShape.cylinder,
+          'cone' => FilterShape.cone,
+          _ => null,
+        },
         height: (j['height'] as num).toDouble(),
         capsHeight: (j['capsHeight'] as num).toDouble(),
         dOut: (j['dOut'] as num?)?.toDouble(),
@@ -78,7 +87,7 @@ class CartridgeSize {
 
   Map<String, dynamic> toJson() => {
         'name': name,
-        'shape': shape.name,
+        'shape': shape?.name,
         'height': height,
         'capsHeight': capsHeight,
         'dOut': dOut,
@@ -94,6 +103,8 @@ class CartridgeSize {
 }
 
 /// Размерные поля типоразмера (ключи полей [ModeDef] соответствующей формы).
+/// Для формы, неизвестной этой версии (#87, shape == null), — пустая карта:
+/// размеры такой записи не подставляются в расчёт.
 Map<String, double> sizeValues(CartridgeSize s) => switch (s.shape) {
       FilterShape.cylinder => {
           'height': s.height,
@@ -108,6 +119,7 @@ Map<String, double> sizeValues(CartridgeSize s) => switch (s.shape) {
           if (s.dOutBottom != null) 'dOutBottom': s.dOutBottom!,
           if (s.dInBottom != null) 'dInBottom': s.dInBottom!,
         },
+      null => const {},
     };
 
 /// Совпадают ли текущие размеры [values] с типоразмером [size]?
@@ -164,6 +176,9 @@ List<String> validateCartridgeSize(
         errors.add(
             'Для конуса обязательны D_out верх, D_out низ и D_in низ');
       }
+    case null:
+      // Запись из будущей версии (#87): не редактируется этой сборкой.
+      errors.add('Форма типоразмера не поддерживается этой версией приложения');
   }
   return errors;
 }

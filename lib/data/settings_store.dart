@@ -33,10 +33,15 @@ class AppSettings extends ChangeNotifier {
 
   double _constructionC = kDefaultConstructionC;
 
-  /// Зарезервировано под два значения C по типу изделия (оговорка #26:
-  /// цилиндры β 6–7, конусы β 3). null — используется общее [constructionC].
-  double? _constructionCCylinder;
-  double? _constructionCCone;
+  /// Отдельные значения C по форме изделия (оговорка #26: цилиндры β 6–7,
+  /// конусы β 3). Ключ — `FilterShape.name`. Пустое значение для формы —
+  /// общее [constructionC] как запасной вариант.
+  ///
+  /// #87: хранение обобщено до карты, чтобы новая форма НЕ требовала
+  /// правки SettingsStore — здесь compile-time ловушка сознательно не
+  /// нужна (в отличие от геометрии): отсутствие калиброванного C для
+  /// формы — не ошибка, работает общий C.
+  final Map<String, double> _constructionCByShape = {};
 
   bool _loaded = false;
 
@@ -53,16 +58,11 @@ class AppSettings extends ChangeNotifier {
   double get constructionC => _constructionC;
 
   /// C для типа изделия; пока отдельные значения не заданы — одно общее.
-  double cFor(FilterShape shape) => switch (shape) {
-        FilterShape.cylinder => _constructionCCylinder ?? _constructionC,
-        FilterShape.cone => _constructionCCone ?? _constructionC,
-      };
+  double cFor(FilterShape shape) =>
+      _constructionCByShape[shape.name] ?? _constructionC;
 
   /// Отдельное значение для типа изделия, если задано (null — общее).
-  double? cOverrideFor(FilterShape shape) => switch (shape) {
-        FilterShape.cylinder => _constructionCCylinder,
-        FilterShape.cone => _constructionCCone,
-      };
+  double? cOverrideFor(FilterShape shape) => _constructionCByShape[shape.name];
 
   /// Загрузка из файла; отсутствующий/битый/невалидный файл → умолчания.
   Future<void> load() async {
@@ -74,13 +74,31 @@ class AppSettings extends ChangeNotifier {
       final j = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
       final c = (j['constructionC'] as num?)?.toDouble();
       if (c != null && validateConstructionC(c) == null) _constructionC = c;
-      final cyl = (j['constructionCCylinder'] as num?)?.toDouble();
-      final cone = (j['constructionCCone'] as num?)?.toDouble();
-      if (cyl != null && validateConstructionC(cyl) == null) {
-        _constructionCCylinder = cyl;
+      // Отдельные значения по формам (#87): карта «имя формы → C».
+      // Ключи форм, незнакомых этой версии, сохраняются как есть —
+      // пересохранение файла их не теряет.
+      final byShape = j['constructionCByShape'];
+      if (byShape is Map) {
+        byShape.forEach((key, value) {
+          final v = (value as num?)?.toDouble();
+          if (key is String && v != null && validateConstructionC(v) == null) {
+            _constructionCByShape[key] = v;
+          }
+        });
       }
-      if (cone != null && validateConstructionC(cone) == null) {
-        _constructionCCone = cone;
+      // Обратная совместимость с форматом 2.2.x: плоские ключи
+      // constructionCCylinder/constructionCCone подхватываются в карту.
+      const legacyKeys = {
+        'constructionCCylinder': 'cylinder',
+        'constructionCCone': 'cone',
+      };
+      for (final e in legacyKeys.entries) {
+        final v = (j[e.key] as num?)?.toDouble();
+        if (v != null &&
+            validateConstructionC(v) == null &&
+            !_constructionCByShape.containsKey(e.value)) {
+          _constructionCByShape[e.value] = v;
+        }
       }
     } catch (_) {
       // Повреждённый файл настроек не должен ронять приложение.
@@ -92,8 +110,11 @@ class AppSettings extends ChangeNotifier {
     await file.writeAsString(jsonEncode({
       'version': 1,
       'constructionC': _constructionC,
-      'constructionCCylinder': _constructionCCylinder,
-      'constructionCCone': _constructionCCone,
+      'constructionCByShape': _constructionCByShape,
+      // Плоские ключи формата 2.2.x продолжаем писать: откат на старую
+      // версию приложения не потеряет калибровки цилиндра/конуса.
+      'constructionCCylinder': _constructionCByShape['cylinder'],
+      'constructionCCone': _constructionCByShape['cone'],
     }));
   }
 
@@ -108,16 +129,14 @@ class AppSettings extends ChangeNotifier {
 
   /// Задать/снять отдельное значение C для типа изделия (зарезервировано;
   /// в UI не выставляется, но хранится и учитывается в [cFor]).
+  /// #87: ключ карты — `shape.name`, новая форма не требует правки здесь.
   Future<void> setConstructionCFor(FilterShape shape, double? c) async {
     if (c != null) {
       final error = validateConstructionC(c);
       if (error != null) throw ArgumentError(error);
-    }
-    switch (shape) {
-      case FilterShape.cylinder:
-        _constructionCCylinder = c;
-      case FilterShape.cone:
-        _constructionCCone = c;
+      _constructionCByShape[shape.name] = c;
+    } else {
+      _constructionCByShape.remove(shape.name);
     }
     await _save();
     notifyListeners();

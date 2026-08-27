@@ -345,39 +345,45 @@ class ReportBuilder {
           ..setColor(stroke)
           ..setLineWidth(1);
         double cx;
-        if (mode.shape == FilterShape.cylinder) {
-          final ratio = (v('height') == 0 ? 1.0 : v('dOut') / v('height'))
-              .clamp(0.25, 4.0);
-          final bodyW = bodyH * ratio > size.x ? size.x : bodyH * ratio;
-          final x0 = (size.x - bodyW) / 2;
-          final inW = bodyW *
-              (v('dOut') == 0 ? 0.5 : (v('dIn') / v('dOut')).clamp(0.05, 1.0));
-          cx = x0 + bodyW / 2;
-          canvas.drawRect(x0, top, bodyW, bodyH);
-          canvas.drawRect(cx - inW / 2, top, inW, bodyH);
-        } else {
-          final dMax = v('dOutTop') > v('dOutBottom')
-              ? v('dOutTop')
-              : v('dOutBottom');
-          final ratio =
-              (v('height') == 0 ? 1.0 : dMax / v('height')).clamp(0.25, 4.0);
-          final bodyW = bodyH * ratio > size.x ? size.x : bodyH * ratio;
-          cx = size.x / 2;
-          final topW = dMax == 0 ? bodyW : bodyW * v('dOutTop') / dMax;
-          final botW = dMax == 0 ? bodyW * 0.5 : bodyW * v('dOutBottom') / dMax;
-          canvas
-            ..moveTo(cx - topW / 2, top)
-            ..lineTo(cx + topW / 2, top)
-            ..lineTo(cx + botW / 2, bottom)
-            ..lineTo(cx - botW / 2, bottom)
-            ..closePath();
+        // Switch без default (#87): новая форма — ошибка компиляции.
+        switch (mode.shape) {
+          case FilterShape.cylinder:
+            final ratio = (v('height') == 0 ? 1.0 : v('dOut') / v('height'))
+                .clamp(0.25, 4.0);
+            final bodyW = bodyH * ratio > size.x ? size.x : bodyH * ratio;
+            final x0 = (size.x - bodyW) / 2;
+            final inW = bodyW *
+                (v('dOut') == 0 ? 0.5 : (v('dIn') / v('dOut')).clamp(0.05, 1.0));
+            cx = x0 + bodyW / 2;
+            canvas.drawRect(x0, top, bodyW, bodyH);
+            canvas.drawRect(cx - inW / 2, top, inW, bodyH);
+          case FilterShape.cone:
+            final dMax = v('dOutTop') > v('dOutBottom')
+                ? v('dOutTop')
+                : v('dOutBottom');
+            final ratio =
+                (v('height') == 0 ? 1.0 : dMax / v('height')).clamp(0.25, 4.0);
+            final bodyW = bodyH * ratio > size.x ? size.x : bodyH * ratio;
+            cx = size.x / 2;
+            final topW = dMax == 0 ? bodyW : bodyW * v('dOutTop') / dMax;
+            final botW = dMax == 0 ? bodyW * 0.5 : bodyW * v('dOutBottom') / dMax;
+            canvas
+              ..moveTo(cx - topW / 2, top)
+              ..lineTo(cx + topW / 2, top)
+              ..lineTo(cx + botW / 2, bottom)
+              ..lineTo(cx - botW / 2, bottom)
+              ..closePath();
         }
         canvas.strokePath();
       },
     );
-    final sectionCaption = mode.shape == FilterShape.cylinder
-        ? 'Сечение: L = ${_num(v('height'))} мм · D_out = ${_num(v('dOut'))} мм · D_in = ${_num(v('dIn'))} мм'
-        : 'Сечение: L = ${_num(v('height'))} мм · D_верх = ${_num(v('dOutTop'))} мм · D_низ = ${_num(v('dOutBottom'))} мм · D_in_низ = ${_num(v('dInBottom'))} мм';
+    // Switch без default (#87): новая форма — ошибка компиляции.
+    final sectionCaption = switch (mode.shape) {
+      FilterShape.cylinder =>
+        'Сечение: L = ${_num(v('height'))} мм · D_out = ${_num(v('dOut'))} мм · D_in = ${_num(v('dIn'))} мм',
+      FilterShape.cone =>
+        'Сечение: L = ${_num(v('height'))} мм · D_верх = ${_num(v('dOutTop'))} мм · D_низ = ${_num(v('dOutBottom'))} мм · D_in_низ = ${_num(v('dInBottom'))} мм',
+    };
 
     pw.Widget pleat = pw.CustomPaint(
       size: const PdfPoint(220, 90),
@@ -477,12 +483,17 @@ class ReportBuilder {
 
     return [
       ('Высота гофры (H)', '${f(r.pleatHeight)} мм'),
-      if (mode.shape == FilterShape.cone) ...[
-        ('Образующая конуса (l)', '${f(r.coneSlant)} мм'),
-        ('Средний диаметр (D_eff)', '${f(r.dEff)} мм'),
-        ('Рабочая образующая (l_раб)', '${f(r.workingLength)} мм'),
-      ] else
-        ('Рабочая высота полотна (L_раб)', '${f(r.workingLength)} мм'),
+      // Switch без default (#87): новая форма — ошибка компиляции.
+      ...switch (mode.shape) {
+        FilterShape.cone => [
+            ('Образующая конуса (l)', '${f(r.coneSlant)} мм'),
+            ('Средний диаметр (D_eff)', '${f(r.dEff)} мм'),
+            ('Рабочая образующая (l_раб)', '${f(r.workingLength)} мм'),
+          ],
+        FilterShape.cylinder => [
+            ('Рабочая высота полотна (L_раб)', '${f(r.workingLength)} мм'),
+          ],
+      },
       ('Шаг гофры расчётный (W)', '${f(r.pitchCalc)} мм'),
       ('Число гофр (N)', '${r.pleatCount ?? "—"} шт'),
       ('Шаг гофры фактический (W_факт)', '${f(r.pitchFact)} мм'),
