@@ -294,67 +294,81 @@ class FilterCalculator {
     if (i.height <= 0) {
       errors.add('ОШИБКА: L ≤ 0');
     }
-    if (i.shape == FilterShape.cylinder) {
-      if (i.dOut! <= 0 || i.dIn! <= 0) {
-        errors.add('ОШИБКА: диаметры должны быть > 0');
-      }
-    } else {
-      if (i.dOutTop! <= 0 || i.dOutBottom! <= 0 || i.dInBottom! <= 0) {
-        errors.add('ОШИБКА: диаметры должны быть > 0');
-      }
+    // Switch без default: новая форма в FilterShape — ошибка компиляции здесь.
+    // Отсутствующие диаметры — понятная ошибка расчёта, а не null-check
+    // в проде (случай «новая форма отдала все диаметры null», issue #87).
+    switch (i.shape) {
+      case FilterShape.cylinder:
+        if (i.dOut == null || i.dIn == null) {
+          errors.add('ОШИБКА: не заданы диаметры цилиндра (D_out, D_in)');
+        } else if (i.dOut! <= 0 || i.dIn! <= 0) {
+          errors.add('ОШИБКА: диаметры должны быть > 0');
+        }
+      case FilterShape.cone:
+        if (i.dOutTop == null || i.dOutBottom == null || i.dInBottom == null) {
+          errors.add(
+              'ОШИБКА: не заданы диаметры конуса (D_верх, D_низ, D_in_низ)');
+        } else if (i.dOutTop! <= 0 || i.dOutBottom! <= 0 || i.dInBottom! <= 0) {
+          errors.add('ОШИБКА: диаметры должны быть > 0');
+        }
     }
     if (errors.isNotEmpty) {
       return CalcResult(errors: errors, warnings: warnings);
     }
 
-    // --- Геометрия: H, рабочая длина, расчётный диаметр ---
+    // --- Геометрия: H, рабочая длина, периметры контура ---
     double? pleatHeight;
     double? workingLength;
     double? coneSlant;
     double? dEff;
-    double dCalc; // диаметр, по которому считаем шаг/N
-    double dInner; // диаметр у сердцевины (контроль W_in)
+    // Периметр наружного контура пакета (по нему считаем шаг/N) и периметр
+    // по корням складок (контроль W_in). Для круглых сечений это π·D —
+    // значения расчёта не меняются (issue #87: форма-независимое ядро).
+    double pOut;
+    double pIn;
 
-    if (i.shape == FilterShape.cylinder) {
-      final dOut = i.dOut!, dIn = i.dIn!;
-      // Excel Цилиндр_β!D29 — без вычета радиальной погрешности (d удалён)
-      final h = (dOut - dIn) / 2;
-      if (h > 0) {
-        pleatHeight = h;
-      } else {
-        errors.add('ОШИБКА: D_in ≥ D_out');
-      }
-      // Excel Цилиндр_β!D30 — L за вычетом крышек
-      final lw = i.height - i.capsHeight;
-      if (lw > 0) {
-        workingLength = lw;
-      } else {
-        errors.add('ОШИБКА: h ≥ L');
-      }
-      dCalc = dOut;
-      dInner = dIn;
-    } else {
-      final dTop = i.dOutTop!, dBottom = i.dOutBottom!, dInB = i.dInBottom!;
-      // Excel Конус_β!D30
-      final h = (dBottom - dInB) / 2;
-      if (h > 0) {
-        pleatHeight = h;
-      } else {
-        errors.add('ОШИБКА: D_in_низ ≥ D_низ');
-      }
-      // Excel Конус_β!D31 — l = √(L² + ((D_низ−D_верх)/2)²)
-      coneSlant = math
-          .sqrt(i.height * i.height + math.pow((dBottom - dTop) / 2, 2));
-      // Excel Конус_β!D32 — l с поправкой на крышки по оси
-      if (i.height - i.capsHeight > 0) {
-        workingLength = coneSlant * (i.height - i.capsHeight) / i.height;
-      } else {
-        errors.add('ОШИБКА: h ≥ L');
-      }
-      // Excel Конус_β!D33 — расчёт ведём по среднему сечению
-      dEff = (dTop + dBottom) / 2;
-      dCalc = dEff;
-      dInner = dInB;
+    // Switch без default: новая форма в FilterShape — ошибка компиляции здесь.
+    switch (i.shape) {
+      case FilterShape.cylinder:
+        final dOut = i.dOut!, dIn = i.dIn!;
+        // Excel Цилиндр_β!D29 — без вычета радиальной погрешности (d удалён)
+        final h = (dOut - dIn) / 2;
+        if (h > 0) {
+          pleatHeight = h;
+        } else {
+          errors.add('ОШИБКА: D_in ≥ D_out');
+        }
+        // Excel Цилиндр_β!D30 — L за вычетом крышек
+        final lw = i.height - i.capsHeight;
+        if (lw > 0) {
+          workingLength = lw;
+        } else {
+          errors.add('ОШИБКА: h ≥ L');
+        }
+        pOut = math.pi * dOut;
+        pIn = math.pi * dIn;
+      case FilterShape.cone:
+        final dTop = i.dOutTop!, dBottom = i.dOutBottom!, dInB = i.dInBottom!;
+        // Excel Конус_β!D30
+        final h = (dBottom - dInB) / 2;
+        if (h > 0) {
+          pleatHeight = h;
+        } else {
+          errors.add('ОШИБКА: D_in_низ ≥ D_низ');
+        }
+        // Excel Конус_β!D31 — l = √(L² + ((D_низ−D_верх)/2)²)
+        coneSlant = math
+            .sqrt(i.height * i.height + math.pow((dBottom - dTop) / 2, 2));
+        // Excel Конус_β!D32 — l с поправкой на крышки по оси
+        if (i.height - i.capsHeight > 0) {
+          workingLength = coneSlant * (i.height - i.capsHeight) / i.height;
+        } else {
+          errors.add('ОШИБКА: h ≥ L');
+        }
+        // Excel Конус_β!D33 — расчёт ведём по среднему сечению
+        dEff = (dTop + dBottom) / 2;
+        pOut = math.pi * dEff;
+        pIn = math.pi * dInB;
     }
 
     // --- Шаг гофры расчётный W ---
@@ -368,8 +382,8 @@ class FilterCalculator {
     } else if (i.mode == CalcMode.byArea) {
       final a = i.targetArea;
       if (pleatHeight != null && workingLength != null && a != null && a > 0) {
-        // Excel Цилиндр_S!D31 — W = H/√(K²−0.25), K = A·10⁶/(2·L_раб·π·D)
-        final k = a * 1000000 / (workingLength * math.pi * dCalc * 2);
+        // Excel Цилиндр_S!D31 — W = H/√(K²−0.25), K = A·10⁶/(2·L_раб·P_out)
+        final k = a * 1000000 / (workingLength * pOut * 2);
         final under = k * k - 0.25;
         if (under <= 0) {
           errors.add('НЕДОСТИЖИМО: увеличьте H или уменьшите A');
@@ -385,7 +399,7 @@ class FilterCalculator {
             'НЕДОСТИЖИМО: меньше одной гофры на окружности — увеличьте β/площадь или диаметр');
       } else if (pleatHeight != null && n != null && n >= 1) {
         // Excel Цилиндр_β!D33 — в режиме по N расчётный шаг равен фактическому: floor-ступени нет
-        pitchCalc = math.pi * dCalc / n;
+        pitchCalc = pOut / n;
       }
     }
 
@@ -396,10 +410,10 @@ class FilterCalculator {
     if (pitchCalc != null) {
       // Excel Цилиндр_β!D32 — округлено ВНИЗ до целого;
       // в режиме byN число гофр задано пользователем: обратный ход
-      // ⌊πD/(πD/N)⌋ на double не всегда возвращает N.
+      // ⌊P/(P/N)⌋ на double не всегда возвращает N.
       final n = i.mode == CalcMode.byN
           ? i.pleatCount!
-          : (math.pi * dCalc / pitchCalc).floor();
+          : (pOut / pitchCalc).floor();
       if (n < 1) {
         // В Excel этот случай падает в #DIV/0! — здесь понятное сообщение.
         errors.add(
@@ -407,7 +421,7 @@ class FilterCalculator {
       } else {
         pleatCount = n;
         // Excel Цилиндр_β!D33 — фактический шаг при целом N
-        pitchFact = math.pi * dCalc / pleatCount;
+        pitchFact = pOut / pleatCount;
         // Excel Цилиндр_β!D34
         betaFact = pleatHeight! / pitchFact;
       }
@@ -501,7 +515,7 @@ class FilterCalculator {
     var pleatStatus = PleatStatus.unknown;
     if (pleatCount != null) {
       // Excel Цилиндр_β!D47
-      pitchInner = math.pi * dInner / pleatCount;
+      pitchInner = pIn / pleatCount;
       // Excel Цилиндр_β!D48 — 2·t + g
       pitchInnerMin = 2 * i.thickness + i.gap;
       // Excel Цилиндр_β!D49
