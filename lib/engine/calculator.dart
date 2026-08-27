@@ -291,6 +291,35 @@ class FilterCalculator {
     final warnings = <String>[];
 
     // --- Базовая валидация размеров (в Excel отсутствует) ---
+    // #104: все числовые входы обязаны быть конечными. NaN/±Infinity
+    // проходят сравнения «<= 0» молча и взрываются ниже по стеку на
+    // floor(); источник нефинитных значений в проде — JSON рабочих
+    // файлов («1e999» — валидный JSON, jsonDecode даёт Infinity).
+    bool fin(double? v) => v == null || v.isFinite;
+    if (!fin(i.height) ||
+        !fin(i.dOut) ||
+        !fin(i.dIn) ||
+        !fin(i.dOutTop) ||
+        !fin(i.dOutBottom) ||
+        !fin(i.dInBottom) ||
+        !fin(i.beta) ||
+        !fin(i.targetArea) ||
+        !fin(i.thickness) ||
+        !fin(i.capsHeight) ||
+        !fin(i.kEff) ||
+        !fin(i.gap) ||
+        !fin(i.flow) ||
+        !fin(i.dustNorm) ||
+        !fin(i.dpAllowed) ||
+        !fin(i.gasTemperature) ||
+        !fin(i.permeability) ||
+        !fin(i.mediaDensity) ||
+        !fin(i.hMax) ||
+        !fin(i.tMax) ||
+        !fin(i.constructionC)) {
+      errors.add('ОШИБКА: значение вне диапазона конечных чисел');
+      return CalcResult(errors: errors, warnings: warnings);
+    }
     if (i.height <= 0) {
       errors.add('ОШИБКА: L ≤ 0');
     }
@@ -411,19 +440,28 @@ class FilterCalculator {
       // Excel Цилиндр_β!D32 — округлено ВНИЗ до целого;
       // в режиме byN число гофр задано пользователем: обратный ход
       // ⌊P/(P/N)⌋ на double не всегда возвращает N.
-      final n = i.mode == CalcMode.byN
-          ? i.pleatCount!
-          : (pOut / pitchCalc).floor();
-      if (n < 1) {
-        // В Excel этот случай падает в #DIV/0! — здесь понятное сообщение.
-        errors.add(
-            'НЕДОСТИЖИМО: меньше одной гофры на окружности — увеличьте β/площадь или диаметр');
+      // #104: конечный вход может дать нефинитное частное (pitchCalc ≈ 0
+      // при экстремальных β/A либо pOut = ∞ при D ≈ 1e308) — понятная
+      // ошибка вместо UnsupportedError от floor() на NaN/Infinity.
+      final quotient =
+          i.mode == CalcMode.byN ? i.pleatCount!.toDouble() : pOut / pitchCalc;
+      if (!quotient.isFinite) {
+        errors.add('НЕДОСТИЖИМО: шаг гофры вне диапазона конечных чисел — '
+            'уменьшите β/площадь или измените диаметры');
       } else {
-        pleatCount = n;
-        // Excel Цилиндр_β!D33 — фактический шаг при целом N
-        pitchFact = pOut / pleatCount;
-        // Excel Цилиндр_β!D34
-        betaFact = pleatHeight! / pitchFact;
+        final n =
+            i.mode == CalcMode.byN ? i.pleatCount! : quotient.floor();
+        if (n < 1) {
+          // В Excel этот случай падает в #DIV/0! — здесь понятное сообщение.
+          errors.add(
+              'НЕДОСТИЖИМО: меньше одной гофры на окружности — увеличьте β/площадь или диаметр');
+        } else {
+          pleatCount = n;
+          // Excel Цилиндр_β!D33 — фактический шаг при целом N
+          pitchFact = pOut / pleatCount;
+          // Excel Цилиндр_β!D34
+          betaFact = pleatHeight! / pitchFact;
+        }
       }
     }
 
