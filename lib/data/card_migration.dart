@@ -45,14 +45,19 @@ Future<void> migrateToCardsOnFirstRun({
     final doc =
         jsonDecode(sizesFile.readAsStringSync()) as Map<String, dynamic>;
     for (final e in (doc['items'] as List<dynamic>? ?? [])) {
-      final s = CartridgeSize.fromJson(e as Map<String, dynamic>);
+      final j = e as Map<String, dynamic>;
+      final s = CartridgeSize.fromJson(j);
+      // Форма, неизвестная этой версии (#87): карточка сохраняется со
+      // строкой формы как есть — покажется недоступной, но не потеряется
+      // и не уронит миграцию. modeIndex для неё безразличен (источник
+      // истины — shape/entry), ставим 0.
       cards.add(ProductCard(
         name: s.name,
-        modeIndex: modeIndexForShape(s.shape),
+        modeIndex: s.shape == null ? 0 : modeIndexForShape(s.shape!),
         // Форма и водящее — явно строками (#63): modeIndex — только
         // для обратной совместимости, источник истины — shape/entry.
         // Водящая β — решение заказчика.
-        shape: s.shape.name,
+        shape: j['shape'] as String?,
         entry: 'beta',
         values: sizeValues(s),
         photos: s.photos,

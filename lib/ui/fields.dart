@@ -223,15 +223,24 @@ class ModeDef {
       _ => CalcMode.byBeta,
     };
 
+    // Развилка по форме — switch без default (#87): новая форма в
+    // FilterShape — ошибка компиляции здесь, а не «все диаметры null»
+    // с падением ядра на null-check в проде.
+    final (dOut, dIn, dOutTop, dOutBottom, dInBottom) = switch (shape) {
+      FilterShape.cylinder => (v('dOut'), v('dIn'), null, null, null),
+      FilterShape.cone =>
+        (null, null, v('dOutTop'), v('dOutBottom'), v('dInBottom')),
+    };
+
     return CalcInputs(
       shape: shape,
       mode: calcMode,
       height: v('height'),
-      dOut: shape == FilterShape.cylinder ? v('dOut') : null,
-      dIn: shape == FilterShape.cylinder ? v('dIn') : null,
-      dOutTop: shape == FilterShape.cone ? v('dOutTop') : null,
-      dOutBottom: shape == FilterShape.cone ? v('dOutBottom') : null,
-      dInBottom: shape == FilterShape.cone ? v('dInBottom') : null,
+      dOut: dOut,
+      dIn: dIn,
+      dOutTop: dOutTop,
+      dOutBottom: dOutBottom,
+      dInBottom: dInBottom,
       beta: calcMode == CalcMode.byBeta ? v('beta') : null,
       targetArea: calcMode == CalcMode.byArea ? v('targetArea') : null,
       pleatCount: calcMode == CalcMode.byN ? v('pleatCount').round() : null,

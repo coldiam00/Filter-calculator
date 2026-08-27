@@ -1197,9 +1197,13 @@ class _ModeScreenState extends State<ModeScreen>
   }
 
   Widget _geometrySection() {
-    final summary = widget.mode.shape == FilterShape.cylinder
-        ? '${_fmt('height')} × ⌀${_fmt('dOut')}/${_fmt('dIn')}'
-        : '${_fmt('height')} × ⌀${_fmt('dOutTop')}/${_fmt('dOutBottom')}';
+    // Switch без default (#87): новая форма — ошибка компиляции.
+    final summary = switch (widget.mode.shape) {
+      FilterShape.cylinder =>
+        '${_fmt('height')} × ⌀${_fmt('dOut')}/${_fmt('dIn')}',
+      FilterShape.cone =>
+        '${_fmt('height')} × ⌀${_fmt('dOutTop')}/${_fmt('dOutBottom')}',
+    };
     return _section(
       key: 'geometry',
       title: 'Геометрия',
@@ -1451,7 +1455,11 @@ class _ModeScreenState extends State<ModeScreen>
             if (result != null)
               ResultsView(
                 result: result,
-                isCone: widget.mode.shape == FilterShape.cone,
+                // Switch без default (#87): новая форма — ошибка компиляции.
+                isCone: switch (widget.mode.shape) {
+                  FilterShape.cylinder => false,
+                  FilterShape.cone => true,
+                },
                 mode: _drivingMode,
                 isStatic: _workMode == WorkMode.static_,
                 dpAllowed: _values['dpAllowed'],

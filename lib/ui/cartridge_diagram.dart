@@ -69,9 +69,11 @@ Set<String> errorDimensionKeys(CalcResult r, FilterShape shape) {
     } else if (e.contains('D_in ≥ D_out')) {
       keys.addAll(['dIn', 'dOut']);
     } else if (e.contains('диаметры должны быть')) {
-      keys.addAll(shape == FilterShape.cylinder
-          ? ['dOut', 'dIn']
-          : ['dOutTop', 'dOutBottom', 'dInBottom']);
+      // Switch без default (#87): новая форма — ошибка компиляции.
+      keys.addAll(switch (shape) {
+        FilterShape.cylinder => ['dOut', 'dIn'],
+        FilterShape.cone => ['dOutTop', 'dOutBottom', 'dInBottom'],
+      });
     } else if (e.contains('h ≥ L')) {
       keys.addAll(['capsHeight', 'height']);
     } else if (e.contains('L ≤ 0')) {
@@ -80,7 +82,11 @@ Set<String> errorDimensionKeys(CalcResult r, FilterShape shape) {
   }
   // Смыкание складок у сердцевины — проблема внутреннего диаметра/W_in.
   if (r.pleatStatus == PleatStatus.warning) {
-    keys.add(shape == FilterShape.cylinder ? 'dIn' : 'dInBottom');
+    // Switch без default (#87): новая форма — ошибка компиляции.
+    keys.add(switch (shape) {
+      FilterShape.cylinder => 'dIn',
+      FilterShape.cone => 'dInBottom',
+    });
   }
   return keys;
 }
@@ -235,8 +241,12 @@ class _SectionPainter extends CustomPainter {
     final top = 26.0; // место под верхний размер
     // Место под нижние размеры (#58): ряд = 20 (линия) + ~16 (подпись 12пт).
     // У конуса два ряда (D_низ и D_in_низ), у цилиндра один (D_out).
-    final bottom =
-        size.height - (shape == FilterShape.cylinder ? 44 : 68);
+    // Switch без default (#87): новая форма — ошибка компиляции.
+    final bottom = size.height -
+        switch (shape) {
+          FilterShape.cylinder => 44,
+          FilterShape.cone => 68,
+        };
     final bodyH = bottom - top;
 
     final l = (values['height'] ?? 0).abs();
@@ -246,124 +256,125 @@ class _SectionPainter extends CustomPainter {
     final bodyWMax = size.width - labelW - 24;
     final dims = <String, (Offset, Offset, Offset)>{};
 
-    final List<Offset> outer;
-    final List<Offset> inner;
-    if (shape == FilterShape.cylinder) {
-      final ratio = clampToCorridor(l == 0 ? 1 : val('dOut') / l);
-      final bodyW = bodyH * ratio > bodyWMax ? bodyWMax : bodyH * ratio;
-      final x0 = labelW + (bodyWMax - bodyW) / 2;
-      final inRatio =
-          val('dOut') == 0 ? 0.5 : (val('dIn') / val('dOut')).clamp(0.05, 1.0);
-      outer = [
-        Offset(x0, top),
-        Offset(x0 + bodyW, top),
-        Offset(x0 + bodyW, bottom),
-        Offset(x0, bottom),
-      ];
-      final inW = bodyW * inRatio;
-      final ix = x0 + (bodyW - inW) / 2;
-      inner = [
-        Offset(ix, top),
-        Offset(ix + inW, top),
-        Offset(ix + inW, bottom),
-        Offset(ix, bottom),
-      ];
-      // L — вертикально слева; h — короткий размер у верхней крышки.
-      dims['height'] = (
-        Offset(labelW - 14, top),
-        Offset(labelW - 14, bottom),
-        Offset(2, top + bodyH / 2 - 8),
-      );
-      final capY = top + (l == 0 ? 0 : (h / l).clamp(0.0, 0.45)) * bodyH;
-      dims['capsHeight'] = (
-        Offset(labelW + 4, top),
-        Offset(labelW + 4, capY),
-        Offset(labelW - 34, top + (capY - top) / 2 - 6),
-      );
-      dims['dOut'] = (
-        Offset(x0, bottom + dimPad),
-        Offset(x0 + bodyW, bottom + dimPad),
-        Offset(x0 + bodyW / 2 - 18, bottom + dimPad + 3),
-      );
-      dims['dIn'] = (
-        Offset(ix, top - 14),
-        Offset(ix + inW, top - 14),
-        Offset(ix + inW / 2 - 14, top - 26),
-      );
-      return _SectionGeometry(
-        outer: outer,
-        inner: inner,
-        capTopY: capY,
-        capBottomY: bottom - (capY - top),
-        zones: {
-          for (final e in dims.entries)
-            e.key: Rect.fromPoints(e.value.$1, e.value.$2).inflate(12),
-        },
-        dims: dims,
-      );
-    } else {
-      // Конус: верх шире низа (β-конусы).
-      final dTop = val('dOutTop');
-      final dBottom = val('dOutBottom');
-      final dMax = dTop > dBottom ? dTop : dBottom;
-      final ratio = clampToCorridor(l == 0 ? 1 : dMax / l);
-      final bodyW = bodyH * ratio > bodyWMax ? bodyWMax : bodyH * ratio;
-      final cx = labelW + bodyWMax / 2;
-      final topW = dMax == 0 ? bodyW : bodyW * dTop / dMax;
-      final botW = dMax == 0 ? bodyW * 0.5 : bodyW * dBottom / dMax;
-      outer = [
-        Offset(cx - topW / 2, top),
-        Offset(cx + topW / 2, top),
-        Offset(cx + botW / 2, bottom),
-        Offset(cx - botW / 2, bottom),
-      ];
-      final inW =
-          dBottom == 0 ? botW * 0.5 : botW * (val('dInBottom') / dBottom).clamp(0.05, 1.0);
-      inner = [
-        Offset(cx - inW / 2, bottom - 1),
-        Offset(cx + inW / 2, bottom - 1),
-        Offset(cx + inW / 2, bottom),
-        Offset(cx - inW / 2, bottom),
-      ];
-      dims['height'] = (
-        Offset(labelW - 14, top),
-        Offset(labelW - 14, bottom),
-        Offset(2, top + bodyH / 2 - 8),
-      );
-      final capY = top + (l == 0 ? 0 : (h / l).clamp(0.0, 0.45)) * bodyH;
-      dims['capsHeight'] = (
-        Offset(labelW + 4, top),
-        Offset(labelW + 4, capY),
-        Offset(labelW - 34, top + (capY - top) / 2 - 6),
-      );
-      dims['dOutTop'] = (
-        Offset(cx - topW / 2, top - 14),
-        Offset(cx + topW / 2, top - 14),
-        Offset(cx - 18, top - 26),
-      );
-      dims['dOutBottom'] = (
-        Offset(cx - botW / 2, bottom + dimPad),
-        Offset(cx + botW / 2, bottom + dimPad),
-        Offset(cx - 16, bottom + dimPad + 3),
-      );
-      // D_in_низ — вторым рядом ниже D_низ (#58): +24 к линии, чтобы
-      // линия не проходила сквозь подпись D_низ (ряд выше, 20+16).
-      dims['dInBottom'] = (
-        Offset(cx - inW / 2, bottom + dimPad + 24),
-        Offset(cx + inW / 2, bottom + dimPad + 24),
-        Offset(cx - 22, bottom + dimPad + 27),
-      );
-      return _SectionGeometry(
-        outer: outer,
-        inner: inner,
-        capTopY: capY,
-        capBottomY: bottom - (capY - top),
-        zones: {
-          for (final e in dims.entries)
-            e.key: Rect.fromPoints(e.value.$1, e.value.$2).inflate(12),
-        },
-        dims: dims,
-      );
+    // Развилка по форме — switch без default (#87): новая форма —
+    // ошибка компиляции здесь, а не отрисовка по ветке конуса.
+    switch (shape) {
+      case FilterShape.cylinder:
+        final ratio = clampToCorridor(l == 0 ? 1 : val('dOut') / l);
+        final bodyW = bodyH * ratio > bodyWMax ? bodyWMax : bodyH * ratio;
+        final x0 = labelW + (bodyWMax - bodyW) / 2;
+        final inRatio =
+            val('dOut') == 0 ? 0.5 : (val('dIn') / val('dOut')).clamp(0.05, 1.0);
+        final outer = [
+          Offset(x0, top),
+          Offset(x0 + bodyW, top),
+          Offset(x0 + bodyW, bottom),
+          Offset(x0, bottom),
+        ];
+        final inW = bodyW * inRatio;
+        final ix = x0 + (bodyW - inW) / 2;
+        final inner = [
+          Offset(ix, top),
+          Offset(ix + inW, top),
+          Offset(ix + inW, bottom),
+          Offset(ix, bottom),
+        ];
+        // L — вертикально слева; h — короткий размер у верхней крышки.
+        dims['height'] = (
+          Offset(labelW - 14, top),
+          Offset(labelW - 14, bottom),
+          Offset(2, top + bodyH / 2 - 8),
+        );
+        final capY = top + (l == 0 ? 0 : (h / l).clamp(0.0, 0.45)) * bodyH;
+        dims['capsHeight'] = (
+          Offset(labelW + 4, top),
+          Offset(labelW + 4, capY),
+          Offset(labelW - 34, top + (capY - top) / 2 - 6),
+        );
+        dims['dOut'] = (
+          Offset(x0, bottom + dimPad),
+          Offset(x0 + bodyW, bottom + dimPad),
+          Offset(x0 + bodyW / 2 - 18, bottom + dimPad + 3),
+        );
+        dims['dIn'] = (
+          Offset(ix, top - 14),
+          Offset(ix + inW, top - 14),
+          Offset(ix + inW / 2 - 14, top - 26),
+        );
+        return _SectionGeometry(
+          outer: outer,
+          inner: inner,
+          capTopY: capY,
+          capBottomY: bottom - (capY - top),
+          zones: {
+            for (final e in dims.entries)
+              e.key: Rect.fromPoints(e.value.$1, e.value.$2).inflate(12),
+          },
+          dims: dims,
+        );
+      case FilterShape.cone:
+        // Конус: верх шире низа (β-конусы).
+        final dTop = val('dOutTop');
+        final dBottom = val('dOutBottom');
+        final dMax = dTop > dBottom ? dTop : dBottom;
+        final ratio = clampToCorridor(l == 0 ? 1 : dMax / l);
+        final bodyW = bodyH * ratio > bodyWMax ? bodyWMax : bodyH * ratio;
+        final cx = labelW + bodyWMax / 2;
+        final topW = dMax == 0 ? bodyW : bodyW * dTop / dMax;
+        final botW = dMax == 0 ? bodyW * 0.5 : bodyW * dBottom / dMax;
+        final outer = [
+          Offset(cx - topW / 2, top),
+          Offset(cx + topW / 2, top),
+          Offset(cx + botW / 2, bottom),
+          Offset(cx - botW / 2, bottom),
+        ];
+        final inW =
+            dBottom == 0 ? botW * 0.5 : botW * (val('dInBottom') / dBottom).clamp(0.05, 1.0);
+        final inner = [
+          Offset(cx - inW / 2, bottom - 1),
+          Offset(cx + inW / 2, bottom - 1),
+          Offset(cx + inW / 2, bottom),
+          Offset(cx - inW / 2, bottom),
+        ];
+        dims['height'] = (
+          Offset(labelW - 14, top),
+          Offset(labelW - 14, bottom),
+          Offset(2, top + bodyH / 2 - 8),
+        );
+        final capY = top + (l == 0 ? 0 : (h / l).clamp(0.0, 0.45)) * bodyH;
+        dims['capsHeight'] = (
+          Offset(labelW + 4, top),
+          Offset(labelW + 4, capY),
+          Offset(labelW - 34, top + (capY - top) / 2 - 6),
+        );
+        dims['dOutTop'] = (
+          Offset(cx - topW / 2, top - 14),
+          Offset(cx + topW / 2, top - 14),
+          Offset(cx - 18, top - 26),
+        );
+        dims['dOutBottom'] = (
+          Offset(cx - botW / 2, bottom + dimPad),
+          Offset(cx + botW / 2, bottom + dimPad),
+          Offset(cx - 16, bottom + dimPad + 3),
+        );
+        // D_in_низ — вторым рядом ниже D_низ (#58): +24 к линии, чтобы
+        // линия не проходила сквозь подпись D_низ (ряд выше, 20+16).
+        dims['dInBottom'] = (
+          Offset(cx - inW / 2, bottom + dimPad + 24),
+          Offset(cx + inW / 2, bottom + dimPad + 24),
+          Offset(cx - 22, bottom + dimPad + 27),
+        );
+        return _SectionGeometry(
+          outer: outer,
+          inner: inner,
+          capTopY: capY,
+          capBottomY: bottom - (capY - top),
+          zones: {
+            for (final e in dims.entries)
+              e.key: Rect.fromPoints(e.value.$1, e.value.$2).inflate(12),
+          },
+          dims: dims,
+        );
     }
   }
 
@@ -390,10 +401,12 @@ class _SectionPainter extends CustomPainter {
     // Корпус (гильза с полотном) и сердцевина.
     canvas.drawPath(Path()..addPolygon(g.outer, true), fill);
     canvas.drawPath(Path()..addPolygon(g.outer, true), outline);
-    if (shape == FilterShape.cylinder) {
-      canvas.drawPath(Path()..addPolygon(g.inner, true), outline);
-    } else {
-      canvas.drawLine(g.inner[0], g.inner[1], outline);
+    // Switch без default (#87): новая форма — ошибка компиляции.
+    switch (shape) {
+      case FilterShape.cylinder:
+        canvas.drawPath(Path()..addPolygon(g.inner, true), outline);
+      case FilterShape.cone:
+        canvas.drawLine(g.inner[0], g.inner[1], outline);
     }
     // Линии крышек (h от краёв).
     final capPaint = Paint()
@@ -404,19 +417,23 @@ class _SectionPainter extends CustomPainter {
     canvas.drawLine(Offset(g.outer[3].dx, g.capBottomY),
         Offset(g.outer[1].dx, g.capBottomY), capPaint);
     // Гофра — короткие штрихи между обечайкой и сердцевиной (цилиндр).
-    if (shape == FilterShape.cylinder) {
-      final tick = Paint()
-        ..color = scheme.outlineVariant
-        ..strokeWidth = 1;
-      final step = (g.outer[1].dx - g.outer[0].dx) / 12;
-      for (var i = 1; i < 12; i++) {
-        final x = g.outer[0].dx + step * i;
-        final inX = g.inner[0].dx + (g.inner[1].dx - g.inner[0].dx) * i / 12;
-        canvas.drawLine(Offset(x, g.outer[0].dy), Offset(inX, g.inner[0].dy),
-            tick);
-        canvas.drawLine(Offset(x, g.outer[2].dy), Offset(inX, g.inner[2].dy),
-            tick);
-      }
+    // Switch без default (#87): новая форма — ошибка компиляции.
+    switch (shape) {
+      case FilterShape.cylinder:
+        final tick = Paint()
+          ..color = scheme.outlineVariant
+          ..strokeWidth = 1;
+        final step = (g.outer[1].dx - g.outer[0].dx) / 12;
+        for (var i = 1; i < 12; i++) {
+          final x = g.outer[0].dx + step * i;
+          final inX = g.inner[0].dx + (g.inner[1].dx - g.inner[0].dx) * i / 12;
+          canvas.drawLine(Offset(x, g.outer[0].dy), Offset(inX, g.inner[0].dy),
+              tick);
+          canvas.drawLine(Offset(x, g.outer[2].dy), Offset(inX, g.inner[2].dy),
+              tick);
+        }
+      case FilterShape.cone:
+        break;
     }
 
     // Размерные линии и подписи (#58: подписи измерены и зажаты в холст).
