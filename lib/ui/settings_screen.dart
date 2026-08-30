@@ -62,6 +62,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       return;
     }
     await widget.settings.setConstructionC(v);
+    if (!mounted) return; // #104: экран закрыт во время записи
     setState(() {
       _error = null;
       _saved = true;
@@ -185,9 +186,11 @@ class _CalibratorScreenState extends State<CalibratorScreen> {
     if (c == null) return; // результат с ошибкой не сохраняем
     try {
       await widget.settings.setConstructionC(c);
+      if (!mounted) return; // #104: экран закрыт во время записи
       setState(() => _saved = true);
     } catch (e) {
       // Вне диапазона 50–400: показываем сообщение валидации.
+      if (!mounted) return; // #104
       setState(() =>
           _result = CalibrateCResult.fail('$e',
               velocity: _result!.velocity, mediaDrop: _result!.mediaDrop));

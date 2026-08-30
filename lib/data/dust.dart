@@ -91,7 +91,11 @@ String normalizeDustName(String name) =>
   } else if (nameTaken(normalized)) {
     errors.add('Тип пыли «${d.name.trim()}» уже есть в справочнике');
   }
-  if (d.vNorm < 0.2 || d.vNorm > 3.0) {
+  if (d.vNorm.isNaN || d.vNorm.isInfinite) {
+    // #104: NaN проходит диапазонную проверку молча, а jsonEncode(NaN)
+    // бросает при сохранении — запись портит хранилище.
+    errors.add('v_норма: нечисловое значение (NaN/бесконечность)');
+  } else if (d.vNorm < 0.2 || d.vNorm > 3.0) {
     errors.add('v_норма вне диапазона 0.2–3.0 м/мин');
   }
 

@@ -42,11 +42,27 @@ Future<void> migrateToCardsOnFirstRun({
   final cards = <ProductCard>[];
   final sizesFile = await sizesFileLoader();
   if (sizesFile.existsSync()) {
-    final doc =
-        jsonDecode(sizesFile.readAsStringSync()) as Map<String, dynamic>;
+    // #104: битый legacy-файл (обрыв записи 2.1.x, правка руками) не
+    // должен ронять миграцию — иначе cards.json не создаётся, база не
+    // загружается никогда. Отказ ожидаем; реакция — миграция пустой базы,
+    // сам sizes.json остаётся на месте (read-only, страховка на откат).
+    Map<String, dynamic> doc;
+    try {
+      doc =
+          jsonDecode(sizesFile.readAsStringSync()) as Map<String, dynamic>;
+    } catch (_) {
+      doc = {'items': <dynamic>[]};
+    }
     for (final e in (doc['items'] as List<dynamic>? ?? [])) {
-      final j = e as Map<String, dynamic>;
-      final s = CartridgeSize.fromJson(j);
+      // Одна битая запись не роняет остальные — пропускается.
+      late final Map<String, dynamic> j;
+      late final CartridgeSize s;
+      try {
+        j = e as Map<String, dynamic>;
+        s = CartridgeSize.fromJson(j);
+      } catch (_) {
+        continue;
+      }
       // Форма, неизвестная этой версии (#87): карточка сохраняется со
       // строкой формы как есть — покажется недоступной, но не потеряется
       // и не уронит миграцию. modeIndex для неё безразличен (источник

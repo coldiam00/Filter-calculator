@@ -495,6 +495,9 @@ class _ModeScreenState extends State<ModeScreen>
       photos: _draftPhotos,
     );
     await store.add(card);
+    // #104: экран мог быть пересоздан (openFromCard) во время записи —
+    // setState на dispose-нутом State бросает.
+    if (!mounted) return;
     setState(() {
       _selectedCardName = card.name;
       _draftPhotos = []; // черновик закреплён за карточкой
@@ -552,8 +555,18 @@ class _ModeScreenState extends State<ModeScreen>
         ]),
       ),
     );
-    if (choice == 'text') await report.shareText();
-    if (choice == 'pdf') await report.sharePdf();
+    if (choice == null) return;
+    // #104: шаринг и запись временного PDF могут отказать (нет места,
+    // сбой плагина) — понятное сообщение вместо непойманной ошибки.
+    try {
+      if (choice == 'text') await report.shareText();
+      if (choice == 'pdf') await report.sharePdf();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Не удалось отправить отчёт: $e')));
+      }
+    }
   }
 
   // --- Карточки «Базы» (#80) ---
@@ -710,6 +723,7 @@ class _ModeScreenState extends State<ModeScreen>
       return; // конфликт имён — блокируем
     }
     await store.update(c.name, renamed);
+    if (!mounted) return; // #104: пересоздание экрана во время записи
     setState(() => _selectedCardName = renamed.name);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -752,6 +766,7 @@ class _ModeScreenState extends State<ModeScreen>
         photos: [...c.photos, ..._draftPhotos],
         createdAt: c.createdAt);
     await store.update(c.name, card);
+    if (!mounted) return; // #104: пересоздание экрана во время записи
     setState(() => _draftPhotos = []); // черновик закреплён за карточкой
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -792,6 +807,7 @@ class _ModeScreenState extends State<ModeScreen>
     await store.remove(c.name);
     // Файлы фото удаляются вместе с карточкой (#61).
     await widget.sizePhotos?.deleteAll(c.photos);
+    if (!mounted) return; // #104: пересоздание экрана во время записи
     setState(() => _selectedCardName = null);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1063,11 +1079,22 @@ class _ModeScreenState extends State<ModeScreen>
           imageQuality: SizePhotoStore.jpegQuality,
         );
         if (picked == null) return;
-        final name = await photoStore.add(picked.path);
-        setState(() {
-          _draftPhotos.add(name);
-          _expanded['card'] = true; // лента черновика видна сразу (#80)
-        });
+        // #104: одиночное добавление с камеры — по образцу пакетного
+        // addAll: файл, не читающийся между выбором и обработкой, даёт
+        // понятное сообщение, а не непойманную ошибку.
+        try {
+          final name = await photoStore.add(picked.path);
+          if (!mounted) return;
+          setState(() {
+            _draftPhotos.add(name);
+            _expanded['card'] = true; // лента черновика видна сразу (#80)
+          });
+        } catch (e) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('Фото не сохранено: $e')));
+          }
+        }
         return;
       }
       final picked = await picker.pickMultiImage(
@@ -1083,6 +1110,7 @@ class _ModeScreenState extends State<ModeScreen>
           if (mounted) setState(() => _photoAddDone = done);
         },
       );
+      if (!mounted) return; // #104: пересоздание экрана во время обработки
       if (report.added.isNotEmpty) {
         setState(() {
           _draftPhotos.addAll(report.added);
@@ -1131,6 +1159,7 @@ class _ModeScreenState extends State<ModeScreen>
       // Фото принадлежит карточке — обновляем карточку (#61).
       final rest = [...card.photos]..removeAt(deleted);
       await widget.cards!.update(card.name, card.copyWith(photos: rest));
+      if (!mounted) return; // #104: пересоздание экрана во время записи
     } else {
       setState(() => _draftPhotos.removeAt(deleted - cardCount));
     }

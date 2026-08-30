@@ -87,8 +87,11 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    _materials.load();
-    _dust.load();
+    // #104: битый рабочий файл справочника/базы не роняет старт
+    // (CatalogStore отступает на заводской слой), но пользователь обязан
+    // увидеть понятное сообщение, а не молча опустевший список.
+    _materials.load().then((_) => _showLoadErrorsIfNeeded());
+    _dust.load().then((_) => _showLoadErrorsIfNeeded());
     _settings.load();
     // #80: одноразовая миграция типоразмеров → карточки и удаление
     // истории — ДО первой загрузки базы.
@@ -102,7 +105,27 @@ class _HomeScreenState extends State<HomeScreen> {
               modeIndexForShape: (shape) =>
                   kModes.indexWhere((m) => m.shape == shape),
             ))
-        .then((_) => _cards.load());
+        .then((_) => _cards.load())
+        .then((_) => _showLoadErrorsIfNeeded());
+  }
+
+  /// Сводное сообщение о повреждённых рабочих файлах (#104).
+  void _showLoadErrorsIfNeeded() {
+    final failed = <String>[
+      if (_materials.loadError != null) 'материалов',
+      if (_dust.loadError != null) 'пыли',
+      if (_cards.loadError != null) 'базы карточек',
+    ];
+    if (failed.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text('Рабочий файл справочника ${failed.join(', ')} '
+            'повреждён и не читается. Показаны заводские данные; файл на '
+            'устройстве сохранён и не перезаписан.'),
+        duration: const Duration(seconds: 6),
+      ));
+    });
   }
 
   /// Ключ базы — для перезагрузки при открытии вкладки (#13).

@@ -22,8 +22,11 @@ const kMinConstructionC = 50.0;
 const kMaxConstructionC = 400.0;
 
 /// Проверка диапазона 50 ≤ C ≤ 400; сообщение об ошибке или null.
-String? validateConstructionC(double c) =>
-    (c < kMinConstructionC || c > kMaxConstructionC)
+/// #104: NaN обязан отклоняться явно — сравнения с NaN всегда false,
+/// а jsonEncode(NaN) бросает при сохранении настроек.
+String? validateConstructionC(double c) => !c.isFinite
+    ? 'C: нечисловое значение (NaN/бесконечность)'
+    : (c < kMinConstructionC || c > kMaxConstructionC)
         ? 'C вне диапазона $kMinConstructionC–$kMaxConstructionC Па на м/мин'
         : null;
 

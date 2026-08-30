@@ -66,6 +66,14 @@ class CatalogStore<T> extends ChangeNotifier {
   int _baseVersion = 0;
   bool _loaded = false;
 
+  /// Ошибка чтения рабочего файла при последней загрузке (#104);
+  /// null — файл прочитан нормально или отсутствовал.
+  /// При заполненном значении показан заводской слой, а битый файл
+  /// на диске НЕ тронут: его содержимое может быть восстановимо вручную
+  /// (карантин — #108).
+  String? get loadError => _loadError;
+  String? _loadError;
+
   /// Хранилище загружено и готово к работе.
   bool get isLoaded => _loaded;
 
@@ -141,16 +149,38 @@ class CatalogStore<T> extends ChangeNotifier {
       _baseVersion = _factoryVersion;
       await _save();
     } else {
-      final doc = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
-      _baseVersion = doc['baseVersion'] as int? ?? 0;
-      _items
-        ..clear()
-        ..addAll((doc['items'] as List<dynamic>)
-            .map((e) => _fromJson(e as Map<String, dynamic>)));
-      _hidden
-        ..clear()
-        ..addAll((doc['hidden'] as List<dynamic>? ?? []).cast<String>());
-      if (_factoryVersion > _baseVersion) {
+      // #104: битый рабочий файл (обрыв записи, правка руками, чужое
+      // устройство) не должен ронять старт приложения. Отказ чтения
+      // ожидаем; осмысленная реакция — заводской слой + loadError для UI.
+      // Файл при этом не перезаписывается: _save() в этой ветке не
+      // вызывается, содержимое сохраняется для ручного восстановления.
+      Map<String, dynamic> doc;
+      try {
+        doc = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+        _baseVersion = doc['baseVersion'] as int? ?? 0;
+        final items = (doc['items'] as List<dynamic>)
+            .map((e) => _fromJson(e as Map<String, dynamic>))
+            .toList();
+        final hidden =
+            (doc['hidden'] as List<dynamic>? ?? []).cast<String>();
+        _items
+          ..clear()
+          ..addAll(items);
+        _hidden
+          ..clear()
+          ..addAll(hidden);
+      } catch (e) {
+        _loadError =
+            'Рабочий файл повреждён и не читается ($e). Показаны заводские '
+            'данные; файл на устройстве сохранён и не перезаписан.';
+        _items
+          ..clear()
+          ..addAll((factoryDoc[_factoryItemsKey] as List<dynamic>)
+              .map((e) => _fromJson(e as Map<String, dynamic>)));
+        _hidden.clear();
+        _baseVersion = _factoryVersion; // миграция и _save не требуются
+      }
+      if (_loadError == null && _factoryVersion > _baseVersion) {
         _mergeFactory(factoryDoc[_factoryItemsKey] as List<dynamic>);
         _baseVersion = _factoryVersion;
         await _save();
@@ -176,6 +206,18 @@ class CatalogStore<T> extends ChangeNotifier {
     }
   }
 
+  /// Проба сериализации (#104): запись, не переводимая в JSON
+  /// (напр. с NaN — jsonEncode бросает), отклоняется ДО мутации
+  /// [_items]. Иначе `_save()` падает уже после вставки, и справочник
+  /// невозможно сохранить вовсе — это порча данных, а не просто отказ.
+  void _checkSerializable(T item) {
+    try {
+      jsonEncode(_toJson(item));
+    } catch (e) {
+      throw ArgumentError('Запись не сериализуется в JSON: $e');
+    }
+  }
+
   /// Добавить запись. Дубль имени (без учёта регистра и пробелов)
   /// отклоняется. Если заводская запись с таким именем скрыта — раскрывается.
   Future<void> add(T item) async {
@@ -186,6 +228,7 @@ class CatalogStore<T> extends ChangeNotifier {
     if (nameExists(key)) {
       throw ArgumentError('Запись с таким именем уже есть');
     }
+    _checkSerializable(item);
     _items.add(item);
     _hidden.remove(key);
     await _save();
@@ -204,6 +247,7 @@ class CatalogStore<T> extends ChangeNotifier {
     if (nameExists(newKey, except: name)) {
       throw ArgumentError('Запись с таким именем уже есть');
     }
+    _checkSerializable(item);
     _items[index] = item;
     if (oldKey != newKey) _hidden.remove(oldKey);
     await _save();
