@@ -118,7 +118,16 @@ class BaseScreenState extends State<BaseScreen> {
       ),
     );
     if (confirmed != true) return;
-    await widget.cards.remove(c.name);
+    // #108: отказ записи — понятное сообщение, не молчание.
+    try {
+      await widget.cards.remove(c.name);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Не удалось удалить карточку: $e')));
+      }
+      return;
+    }
     await widget.photos.deleteAll(c.photos);
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(

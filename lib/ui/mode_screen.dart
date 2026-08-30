@@ -494,7 +494,14 @@ class _ModeScreenState extends State<ModeScreen>
       comment: result.comment.isEmpty ? null : result.comment,
       photos: _draftPhotos,
     );
-    await store.add(card);
+    // #108: отказ записи (нет места/прав) не проглатываем — понятное
+    // сообщение; прежний рабочий файл при этом цел (атомарная запись).
+    try {
+      await store.add(card);
+    } catch (e) {
+      if (mounted) _showCardError('Не удалось сохранить карточку: $e');
+      return;
+    }
     // #104: экран мог быть пересоздан (openFromCard) во время записи —
     // setState на dispose-нутом State бросает.
     if (!mounted) return;
@@ -722,7 +729,13 @@ class _ModeScreenState extends State<ModeScreen>
       if (mounted) _showCardError('Карточка с таким именем уже есть');
       return; // конфликт имён — блокируем
     }
-    await store.update(c.name, renamed);
+    // #108: отказ записи — понятное сообщение, не молчание.
+    try {
+      await store.update(c.name, renamed);
+    } catch (e) {
+      if (mounted) _showCardError('Не удалось переименовать карточку: $e');
+      return;
+    }
     if (!mounted) return; // #104: пересоздание экрана во время записи
     setState(() => _selectedCardName = renamed.name);
     if (mounted) {
@@ -765,7 +778,13 @@ class _ModeScreenState extends State<ModeScreen>
         comment: c.comment,
         photos: [...c.photos, ..._draftPhotos],
         createdAt: c.createdAt);
-    await store.update(c.name, card);
+    // #108: отказ записи — понятное сообщение, не молчание.
+    try {
+      await store.update(c.name, card);
+    } catch (e) {
+      if (mounted) _showCardError('Не удалось обновить карточку: $e');
+      return;
+    }
     if (!mounted) return; // #104: пересоздание экрана во время записи
     setState(() => _draftPhotos = []); // черновик закреплён за карточкой
     if (mounted) {
@@ -804,7 +823,13 @@ class _ModeScreenState extends State<ModeScreen>
       ),
     );
     if (confirmed != true) return; // отмена — ничего не удаляем
-    await store.remove(c.name);
+    // #108: отказ записи — понятное сообщение, не молчание.
+    try {
+      await store.remove(c.name);
+    } catch (e) {
+      if (mounted) _showCardError('Не удалось удалить карточку: $e');
+      return;
+    }
     // Файлы фото удаляются вместе с карточкой (#61).
     await widget.sizePhotos?.deleteAll(c.photos);
     if (!mounted) return; // #104: пересоздание экрана во время записи

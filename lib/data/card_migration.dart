@@ -12,6 +12,7 @@ import 'dart:io';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../engine/calculator.dart' show FilterShape;
+import 'atomic_write.dart';
 import 'cartridge_size.dart';
 import 'product_card.dart';
 
@@ -83,12 +84,14 @@ Future<void> migrateToCardsOnFirstRun({
   }
 
   // Формат рабочего файла CatalogStore (см. catalog_store.dart).
-  await cardsFile.create(recursive: true);
-  await cardsFile.writeAsString(jsonEncode({
-    'baseVersion': 0,
-    'items': [for (final c in cards) c.toJson()],
-    'hidden': <String>[],
-  }));
+  // #108: атомарная запись — обрыв здесь терял всю мигрируемую базу разом.
+  await writeTextFileAtomic(
+      cardsFile,
+      jsonEncode({
+        'baseVersion': 0,
+        'items': [for (final c in cards) c.toJson()],
+        'hidden': <String>[],
+      }));
 
   // Записи истории удаляются (решение заказчика, #80).
   final prefs = await SharedPreferences.getInstance();
