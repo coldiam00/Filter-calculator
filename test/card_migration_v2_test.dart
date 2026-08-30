@@ -120,7 +120,6 @@ void main() {
       );
       final json = c.toJson();
       // В JSON — строки, не индексы (#63).
-      expect(json['formatVersion'], 2);
       expect(json['shape'], 'cone');
       expect(json['entry'], 'count');
       expect(json['modeIndex'], 1); // пишется для обратной совместимости

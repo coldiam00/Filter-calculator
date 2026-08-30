@@ -681,6 +681,7 @@ class _ModeScreenState extends State<ModeScreen>
   ProductCard _cardFromValues(String name,
       {String? comment,
       List<String> photos = const [],
+      String? id,
       DateTime? createdAt}) {
     return ProductCard(
       name: name,
@@ -703,6 +704,9 @@ class _ModeScreenState extends State<ModeScreen>
           _constructionCOverride ?? widget.constructionC?.call() ?? 135,
       photos: photos,
       comment: comment,
+      // #106: перезапись существующей карточки — та же карточка, id
+      // сохраняется (новая карточка — без id, получит свежий).
+      id: id,
       createdAt: createdAt,
     );
   }
@@ -788,6 +792,7 @@ class _ModeScreenState extends State<ModeScreen>
     final card = _cardFromValues(c.name,
         comment: c.comment,
         photos: [...c.photos, ..._draftPhotos],
+        id: c.id,
         createdAt: c.createdAt);
     // #108: отказ записи — понятное сообщение, не молчание.
     try {

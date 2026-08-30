@@ -39,13 +39,15 @@ class CatalogStore<T> extends ChangeNotifier {
     required String Function(T item) nameOf,
     String factoryItemsKey = 'items',
     AtomicWriter writer = writeTextFileAtomic,
+    bool Function(Map<String, dynamic> json)? needsWorkingResave,
   })  : _factoryLoader = factoryLoader,
         _workingFileLoader = workingFileLoader,
         _fromJson = fromJson,
         _toJson = toJson,
         _nameOf = nameOf,
         _factoryItemsKey = factoryItemsKey,
-        _writer = writer;
+        _writer = writer,
+        _needsWorkingResave = needsWorkingResave;
 
   final Future<String> Function() _factoryLoader;
   final Future<File> Function() _workingFileLoader;
@@ -66,6 +68,14 @@ class CatalogStore<T> extends ChangeNotifier {
   /// инициализаторе поля родился бы в зоне конструктора, и в тестах
   /// (runAsync ↔ fake-зона) цепочка deadlock'нулась бы.
   Future<void>? _saveChain;
+
+  /// Миграция рабочего файла при загрузке (#106): колбэк получает
+  /// СЫРУЮ запись из файла и отвечает, не хватает ли ей полей новой
+  /// версии (у карточек формата 1/2 нет id). Хотя бы одна «да» после
+  /// успешной загрузки → рабочий файл перезаписывается один раз
+  /// (fromJson уже додал недостающее в память). Идемпотентно:
+  /// повторная загрузка миграцию не видит.
+  final bool Function(Map<String, dynamic> json)? _needsWorkingResave;
 
   /// Все записи рабочего слоя (включая скрытые заводские).
   final List<T> _items = [];
@@ -170,10 +180,12 @@ class CatalogStore<T> extends ChangeNotifier {
       // Файл при этом не перезаписывается: _save() в этой ветке не
       // вызывается, содержимое сохраняется для ручного восстановления.
       Map<String, dynamic> doc;
+      List<dynamic>? rawItems;
       try {
         doc = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
         _baseVersion = doc['baseVersion'] as int? ?? 0;
-        final items = (doc['items'] as List<dynamic>)
+        rawItems = doc['items'] as List<dynamic>;
+        final items = rawItems
             .map((e) => _fromJson(e as Map<String, dynamic>))
             .toList();
         final hidden =
@@ -201,6 +213,17 @@ class CatalogStore<T> extends ChangeNotifier {
               .map((e) => _fromJson(e as Map<String, dynamic>)));
         _hidden.clear();
         _baseVersion = _factoryVersion; // миграция и _save не требуются
+      }
+      // #106: старые записи, которым fromJson додал поля новой версии
+      // (id карточки), — один раз сохранить: миграция идемпотентна.
+      // Вне try/catch: отказ ЗАПИСИ не должен выглядеть как битый файл.
+      final needsResave = _needsWorkingResave;
+      if (_loadError == null &&
+          needsResave != null &&
+          rawItems != null &&
+          rawItems
+              .any((e) => needsResave(e as Map<String, dynamic>))) {
+        await _save();
       }
       if (_loadError == null && _factoryVersion > _baseVersion) {
         _mergeFactory(factoryDoc[_factoryItemsKey] as List<dynamic>);

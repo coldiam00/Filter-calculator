@@ -33,4 +33,7 @@ CatalogStore<ProductCard> createCardCatalog() => CatalogStore(
       toJson: (c) => c.toJson(),
       nameOf: (c) => c.name,
       factoryItemsKey: kCardsFactoryItemsKey,
+      // #106: карточки формата 1/2 (без id) получают id при загрузке —
+      // один раз, идемпотентно.
+      needsWorkingResave: (j) => j['id'] == null,
     );
