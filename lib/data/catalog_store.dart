@@ -39,13 +39,15 @@ class CatalogStore<T> extends ChangeNotifier {
     required String Function(T item) nameOf,
     String factoryItemsKey = 'items',
     AtomicWriter writer = writeTextFileAtomic,
+    bool Function(Map<String, dynamic> json)? needsWorkingResave,
   })  : _factoryLoader = factoryLoader,
         _workingFileLoader = workingFileLoader,
         _fromJson = fromJson,
         _toJson = toJson,
         _nameOf = nameOf,
         _factoryItemsKey = factoryItemsKey,
-        _writer = writer;
+        _writer = writer,
+        _needsWorkingResave = needsWorkingResave;
 
   final Future<String> Function() _factoryLoader;
   final Future<File> Function() _workingFileLoader;
@@ -66,6 +68,14 @@ class CatalogStore<T> extends ChangeNotifier {
   /// инициализаторе поля родился бы в зоне конструктора, и в тестах
   /// (runAsync ↔ fake-зона) цепочка deadlock'нулась бы.
   Future<void>? _saveChain;
+
+  /// Миграция рабочего файла при загрузке (#106): колбэк получает
+  /// СЫРУЮ запись из файла и отвечает, не хватает ли ей полей новой
+  /// версии (у карточек формата 1/2 нет id). Хотя бы одна «да» после
+  /// успешной загрузки → рабочий файл перезаписывается один раз
+  /// (fromJson уже додал недостающее в память). Идемпотентно:
+  /// повторная загрузка миграцию не видит.
+  final bool Function(Map<String, dynamic> json)? _needsWorkingResave;
 
   /// Все записи рабочего слоя (включая скрытые заводские).
   final List<T> _items = [];
@@ -88,6 +98,14 @@ class CatalogStore<T> extends ChangeNotifier {
   /// (карантин — #108).
   String? get loadError => _loadError;
   String? _loadError;
+
+  /// Отказ ЗАПИСИ при загрузке (#106, ревью #112): файл читается,
+  /// данные в памяти актуальны, но обновить рабочий файл не удалось.
+  /// Отдельное от [loadError] поле: «файл не читается» и «файл не
+  /// записался» — разные ситуации с разными текстами в UI; перегрузка
+  /// loadError давала ложное «повреждён… показаны заводские данные».
+  String? get saveError => _saveError;
+  String? _saveError;
 
   /// Хранилище загружено и готово к работе.
   bool get isLoaded => _loaded;
@@ -137,6 +155,20 @@ class CatalogStore<T> extends ChangeNotifier {
   /// Заводская запись скрыта пользователем.
   bool isHidden(String name) => _hidden.contains(normalizeEntryName(name));
 
+  /// Запись при загрузке (#106, ревью #112): отказ записи — НЕ битый
+  /// файл и не отклонённый load(): данные в памяти прочитаны, поэтому
+  /// реакция — saveError с понятным текстом (его покажет снекбар и
+  /// плашка), а load() завершается штатно (_loaded, notifyListeners).
+  /// Иначе .then-цепочка в main.dart остаётся без catchError: база
+  /// пуста, сообщений нет.
+  Future<void> _trySaveOnLoad(String failure) async {
+    try {
+      await _save();
+    } catch (e) {
+      _saveError = '$failure ($e)';
+    }
+  }
+
   /// Загрузка: первый запуск — рабочий файл копией заводского;
   /// обновление приложения (version вырос) — подхват новых заводских
   /// записей без затирания пользовательских правок.
@@ -162,7 +194,8 @@ class CatalogStore<T> extends ChangeNotifier {
             .map((e) => _fromJson(e as Map<String, dynamic>)));
       _hidden.clear();
       _baseVersion = _factoryVersion;
-      await _save();
+      await _trySaveOnLoad('Стартовая база собрана из заводских данных, '
+          'но записать рабочий файл не удалось');
     } else {
       // #104: битый рабочий файл (обрыв записи, правка руками, чужое
       // устройство) не должен ронять старт приложения. Отказ чтения
@@ -170,10 +203,12 @@ class CatalogStore<T> extends ChangeNotifier {
       // Файл при этом не перезаписывается: _save() в этой ветке не
       // вызывается, содержимое сохраняется для ручного восстановления.
       Map<String, dynamic> doc;
+      List<dynamic>? rawItems;
       try {
         doc = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
         _baseVersion = doc['baseVersion'] as int? ?? 0;
-        final items = (doc['items'] as List<dynamic>)
+        rawItems = doc['items'] as List<dynamic>;
+        final items = rawItems
             .map((e) => _fromJson(e as Map<String, dynamic>))
             .toList();
         final hidden =
@@ -202,10 +237,29 @@ class CatalogStore<T> extends ChangeNotifier {
         _hidden.clear();
         _baseVersion = _factoryVersion; // миграция и _save не требуются
       }
-      if (_loadError == null && _factoryVersion > _baseVersion) {
+      // #106: старые записи, которым fromJson додал поля новой версии
+      // (id карточки), — один раз сохранить: миграция идемпотентна.
+      // Вне try/catch: отказ ЗАПИСИ не должен выглядеть как битый файл —
+      // но и не должен отклонять load() (ревью #112): уводим в loadError.
+      final needsResave = _needsWorkingResave;
+      if (_loadError == null &&
+          needsResave != null &&
+          rawItems != null &&
+          rawItems
+              .any((e) => needsResave(e as Map<String, dynamic>))) {
+        await _trySaveOnLoad('База прочитана, но обновить файл не '
+            'удалось. Идентификаторы карточек будут выданы заново при '
+            'следующем запуске');
+      }
+      if (_loadError == null &&
+          _saveError == null && // ревью #112: писать всё равно некуда —
+          // подхват заводских откладывается до следующего запуска
+          _factoryVersion > _baseVersion) {
         _mergeFactory(factoryDoc[_factoryItemsKey] as List<dynamic>);
         _baseVersion = _factoryVersion;
-        await _save();
+        await _trySaveOnLoad('Новые заводские записи подхвачены, но '
+            'записать рабочий файл не удалось. Подхват повторится при '
+            'следующем запуске');
       }
     }
     _loaded = true;
@@ -360,6 +414,7 @@ class CatalogStore<T> extends ChangeNotifier {
   Future<void> _saveNow() async {
     final file = await _workingFileLoader();
     await _writer(file, exportJson());
+    _saveError = null; // успешная запись снимает ошибку загрузочной
     notifyListeners();
   }
 }

@@ -7,10 +7,14 @@
 library;
 
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
 import 'package:path_provider/path_provider.dart';
+
+/// Генератор случайной части имён файлов (#106): модульный.
+final _nameRng = math.Random();
 
 /// Декод/ресайз/пережатие одного фото (#77). Top-level — выполняется
 /// в фоновом изоляте через [compute], чтобы декод кадров 12–50 Мп
@@ -65,11 +69,18 @@ class SizePhotoStore {
   /// Копирует [sourcePath] в хранилище с пережатием; возвращает имя файла.
   /// Обработка — в фоновом изоляте (#77). Неподдерживаемый формат
   /// источника — FormatException.
+  ///
+  /// Имя файла (#106): время + длина + СЛУЧАЙНАЯ часть. До #106 имена
+  /// двух инженеров на разных устройствах могли совпасть — при импорте
+  /// карточка молча показала бы чужой снимок (тихая подмена хуже
+  /// падения). Уже сохранённые файлы не переименовываются.
   Future<String> add(String sourcePath) async {
     final bytes = await File(sourcePath).readAsBytes();
     final jpg = await compute(encodeSizePhoto, bytes);
-    final name =
-        'ph_${DateTime.now().millisecondsSinceEpoch}_${jpg.length % 100000}.jpg';
+    final name = 'ph_${DateTime.now().millisecondsSinceEpoch}'
+        '_${jpg.length % 100000}'
+        '_${_nameRng.nextInt(0xffffff).toRadixString(16).padLeft(6, '0')}'
+        '.jpg';
     final f = File('${(await _dir()).path}/$name');
     await f.writeAsBytes(jpg);
     return name;

@@ -109,20 +109,34 @@ class _HomeScreenState extends State<HomeScreen> {
         .then((_) => _showLoadErrorsIfNeeded());
   }
 
-  /// Сводное сообщение о повреждённых рабочих файлах (#104).
+  /// Сводные сообщения о рабочих файлах справочников (#104 — чтение,
+  /// #112 — запись): два разных текста, поля не перегружаются.
   void _showLoadErrorsIfNeeded() {
     final failed = <String>[
       if (_materials.loadError != null) 'материалов',
       if (_dust.loadError != null) 'пыли',
       if (_cards.loadError != null) 'базы карточек',
     ];
-    if (failed.isEmpty) return;
+    final notSaved = <String>[
+      if (_materials.saveError != null) 'материалов',
+      if (_dust.saveError != null) 'пыли',
+      if (_cards.saveError != null) 'базы карточек',
+    ];
+    if (failed.isEmpty && notSaved.isEmpty) return;
+    final text = [
+      if (failed.isNotEmpty)
+        'Рабочий файл справочника ${failed.join(', ')} '
+            'повреждён и не читается. Показаны заводские данные; файл на '
+            'устройстве сохранён и не перезаписан.',
+      if (notSaved.isNotEmpty)
+        'Справочник ${notSaved.join(', ')} прочитан, но обновить рабочий '
+            'файл не удалось (закончилось место?). Данные актуальны; '
+            'изменения будут сохранены при следующей успешной записи.',
+    ].join('\n');
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('Рабочий файл справочника ${failed.join(', ')} '
-            'повреждён и не читается. Показаны заводские данные; файл на '
-            'устройстве сохранён и не перезаписан.'),
+        content: Text(text),
         duration: const Duration(seconds: 6),
       ));
     });

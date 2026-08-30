@@ -6,8 +6,20 @@
 /// мигрируют в карточки (см. card_migration.dart).
 library;
 
+import 'dart:math' as math;
+
 import '../engine/calculator.dart' show FilterShape, WorkMode;
 import 'material.dart';
+
+/// Генератор идентификаторов карточек (#106): модульный, чтобы две
+/// карточки, созданные подряд, не получили одинаковый id.
+final _idRng = math.Random();
+
+/// Стабильный id новой карточки (#106): время + случайная часть.
+/// Не зависит от имени и не меняется при переименовании/перезаписи.
+String _newCardId() =>
+    'c${DateTime.now().microsecondsSinceEpoch.toRadixString(16)}'
+    '${_idRng.nextInt(0xffffffff).toRadixString(16).padLeft(8, '0')}';
 
 /// Водящее поле четвёрки гофрировки (#63 → #94): по β / по площади /
 /// по числу гофр / по плотности. В JSON — строкой (`name`), не
@@ -19,7 +31,32 @@ class ProductCard {
   /// Версия формата сериализации карточки.
   /// 2 (#63): добавлены `shape` и `entry` строками; `modeIndex`
   /// сохраняется для обратной совместимости.
-  static const kFormatVersion = 2;
+  /// 3 (#106): стабильный `id` карточки; `formatVersion` стал несущим —
+  /// читается в [sourceFormatVersion], незнакомые ключи — в [extra].
+  static const kFormatVersion = 3;
+
+  /// Стабильный идентификатор карточки (#106): ключ слияния при
+  /// обмене файлами. Не зависит от имени; выдаётся один раз (старым
+  /// карточкам — при загрузке, дальше хранится в файле).
+  final String id;
+
+  /// Версия формата, из которой карточка была прочитана (#106):
+  /// отсутствие поля → 1. Обратная запись пишет max(kFormatVersion,
+  /// sourceFormatVersion) — файл карточки из более новой версии не
+  /// «врёт» о себе после пересохранения старой сборкой.
+  final int sourceFormatVersion;
+
+  /// Незнакомые ключи исходного JSON (#106): сохраняются и
+  /// выписываются обратно — пересохранение карточки из будущей
+  /// версии не теряет чужие поля.
+  final Map<String, dynamic> extra;
+
+  /// Известные ключи формата — всё остальное уходит в [extra].
+  static const _knownKeys = {
+    'formatVersion', 'name', 'modeIndex', 'shape', 'entry', 'values',
+    'material', 'dustType', 'workMode', 'dpAllowed', 'gasTemperature',
+    'aggressive', 'constructionC', 'photos', 'comment', 'createdAt', 'id',
+  };
 
   /// Название («ФВ-450 / завод «Север») — ключ, уникально.
   final String name;
@@ -114,9 +151,15 @@ class ProductCard {
     this.constructionC = 135,
     this.photos = const [],
     this.comment,
+    String? id,
+    int? sourceFormatVersion,
+    Map<String, dynamic>? extra,
     DateTime? createdAt,
   })  : shape = shape ?? _shapeNameForModeIndex[modeIndex],
         entry = entry ?? _entryForModeIndex[modeIndex] ?? 'beta',
+        id = id ?? _newCardId(),
+        sourceFormatVersion = sourceFormatVersion ?? kFormatVersion,
+        extra = extra ?? const {},
         createdAt = createdAt ?? DateTime.now();
 
   /// Копия с заменой полей (#80): перезапись/переименование карточки
@@ -154,6 +197,11 @@ class ProductCard {
         constructionC: constructionC ?? this.constructionC,
         photos: photos ?? this.photos,
         comment: comment ?? this.comment,
+        // Идентичность (#106) при копировании не меняется: переименование
+        // и перезапись — та же карточка.
+        id: id,
+        sourceFormatVersion: sourceFormatVersion,
+        extra: extra,
         createdAt: createdAt ?? this.createdAt,
       );
 
@@ -181,13 +229,22 @@ class ProductCard {
         constructionC: (j['constructionC'] as num?)?.toDouble() ?? 135,
         photos: (j['photos'] as List?)?.cast<String>() ?? const [],
         comment: j['comment'] as String?,
+        id: j['id'] as String?,
+        sourceFormatVersion: (j['formatVersion'] as num?)?.toInt() ?? 1,
+        extra: {
+          for (final e in j.entries)
+            if (!_knownKeys.contains(e.key)) e.key: e.value,
+        },
         createdAt: j['createdAt'] != null
             ? DateTime.parse(j['createdAt'] as String)
             : null,
       );
 
   Map<String, dynamic> toJson() => {
-        'formatVersion': kFormatVersion,
+        // #106: не ниже нашей версии (мы добавили id), но и не ниже
+        // исходной — карточка из более новой версии остаётся собой.
+        'formatVersion': math.max(kFormatVersion, sourceFormatVersion),
+        'id': id,
         'name': name,
         'modeIndex': modeIndex,
         'shape': shape,
@@ -204,6 +261,9 @@ class ProductCard {
         if (photos.isNotEmpty) 'photos': photos,
         'comment': comment,
         'createdAt': createdAt.toIso8601String(),
+        // Незнакомые ключи исходного JSON — обратно (#106); столкновение
+        // с известными отфильтровано ещё при чтении.
+        ...extra,
       };
 }
 
