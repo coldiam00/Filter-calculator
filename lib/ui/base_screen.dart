@@ -169,8 +169,22 @@ class BaseScreenState extends State<BaseScreen> {
       return const Center(child: CircularProgressIndicator());
     }
     if (widget.cards.items.isEmpty) {
+      // SingleChildScrollView: с плашкой о повреждении (#104) содержимое
+      // может не поместиться по высоте — пусть прокручивается.
       return Center(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (widget.cards.loadError != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
+              child: Text(
+                'База повреждена и не читается — показаны заводские данные '
+                '(пусто). Файл на устройстве сохранён и не перезаписан, его '
+                'можно восстановить вручную.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
           Icon(Icons.inventory_2_outlined,
               size: 64, color: Theme.of(context).hintColor),
           const SizedBox(height: 12),
@@ -179,10 +193,27 @@ class BaseScreenState extends State<BaseScreen> {
           Text('Сохраняйте карточки кнопкой «Сохранить» на экране расчёта',
               style: Theme.of(context).textTheme.bodySmall),
         ]),
+        ),
       );
     }
     final items = _visible;
     return Column(children: [
+      // #104: рабочий файл базы повреждён — постоянная плашка поверх
+      // списка (снекбар при старте исчезает, а причина пустой базы
+      // должна оставаться видимой).
+      if (widget.cards.loadError != null)
+        Container(
+          width: double.infinity,
+          color: Theme.of(context).colorScheme.errorContainer,
+          padding: const EdgeInsets.all(12),
+          child: Text(
+            'База повреждена и не читается — показаны заводские данные '
+            '(пусто). Файл на устройстве сохранён и не перезаписан, его '
+            'можно восстановить вручную.',
+            style:
+                TextStyle(color: Theme.of(context).colorScheme.onErrorContainer),
+          ),
+        ),
       Padding(
         padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
         child: TextField(

@@ -21,12 +21,17 @@ class ProvenanceMark {
   const ProvenanceMark(this.tag, {this.object, this.date});
 
   factory ProvenanceMark.fromJson(Object? json) {
+    // #104: незнакомый тег (запись из будущей версии, даунгрейд) —
+    // provisional, а не ArgumentError из byName: иначе падает разбор
+    // всего рабочего файла справочника.
+    Provenance tagOf(Object? name) =>
+        Provenance.values.asNameMap()[name] ?? Provenance.provisional;
     if (json is String) {
-      return ProvenanceMark(Provenance.values.byName(json));
+      return ProvenanceMark(tagOf(json));
     }
     final j = json as Map<String, dynamic>;
     return ProvenanceMark(
-      Provenance.values.byName(j['tag'] as String),
+      tagOf(j['tag']),
       object: j['object'] as String?,
       date: j['date'] as String?,
     );
@@ -296,6 +301,19 @@ MaterialIssues validateMaterial(
     errors.add('Укажите название материала');
   } else if (nameTaken(normalized)) {
     errors.add('Материал «${m.name.trim()}» уже есть в справочнике');
+  }
+  // #104: NaN проходит диапазонные проверки молча (сравнения с NaN
+  // всегда false), а jsonEncode(NaN) бросает — запись портит хранилище.
+  for (final (label, v) in [
+    ('Плотность', m.density),
+    ('Толщина', m.t),
+    ('Воздухопроницаемость', m.perm),
+    ('Рабочая температура', m.tMax),
+    ('H_max', m.hMax),
+  ]) {
+    if (v != null && !v.isFinite) {
+      errors.add('$label: нечисловое значение (NaN/бесконечность)');
+    }
   }
   if (m.density < 0 || m.density > 2000) {
     errors.add('Плотность вне диапазона 0–2000 г/м²');
