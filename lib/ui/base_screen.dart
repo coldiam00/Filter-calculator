@@ -195,6 +195,19 @@ class BaseScreenState extends State<BaseScreen> {
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
             ),
+          // #112: отказ записи — другая ситуация, другой текст; слов
+          // «повреждена»/«не читается» здесь нет намеренно.
+          if (widget.cards.loadError == null && widget.cards.saveError != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 0, 24, 16),
+              child: Text(
+                'База прочитана, но обновить рабочий файл не удалось '
+                '(закончилось место?). Данные актуальны; изменения будут '
+                'сохранены при следующей успешной записи.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
           Icon(Icons.inventory_2_outlined,
               size: 64, color: Theme.of(context).hintColor),
           const SizedBox(height: 12),
@@ -220,6 +233,21 @@ class BaseScreenState extends State<BaseScreen> {
             'База повреждена и не читается — показаны заводские данные '
             '(пусто). Файл на устройстве сохранён и не перезаписан, его '
             'можно восстановить вручную.',
+            style:
+                TextStyle(color: Theme.of(context).colorScheme.onErrorContainer),
+          ),
+        ),
+      // #112: отказ записи при загрузке — плашка со своей формулировкой
+      // (не «повреждена»: файл читается, данные актуальны).
+      if (widget.cards.loadError == null && widget.cards.saveError != null)
+        Container(
+          width: double.infinity,
+          color: Theme.of(context).colorScheme.errorContainer,
+          padding: const EdgeInsets.all(12),
+          child: Text(
+            'База прочитана, но обновить рабочий файл не удалось '
+            '(закончилось место?). Список актуален; изменения будут '
+            'сохранены при следующей успешной записи.',
             style:
                 TextStyle(color: Theme.of(context).colorScheme.onErrorContainer),
           ),

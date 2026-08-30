@@ -200,7 +200,8 @@ void main() {
     });
 
     test('отказ записи при миграции id (ревью #112): load() завершается '
-        'штатно, ошибка — в loadError, данные в памяти', () async {
+        'штатно, ошибка — в saveError (loadError не тронут), данные '
+        'в памяти', () async {
       file.writeAsStringSync(jsonEncode({
         'baseVersion': 1,
         'items': [
@@ -219,8 +220,10 @@ void main() {
       expect(s.isLoaded, isTrue);
       expect(s.items, isNotEmpty); // карточки прочитаны в память
       expect(s.items.single.id, isNotEmpty);
-      expect(s.loadError, isNotNull);
-      expect(s.loadError, contains('Идентификаторы карточек будут '
+      // Поля разведены: «не читается» ≠ «не записался» (ревью #112).
+      expect(s.loadError, isNull);
+      expect(s.saveError, isNotNull);
+      expect(s.saveError, contains('Идентификаторы карточек будут '
           'выданы заново при следующем запуске'));
     });
   });

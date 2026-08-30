@@ -99,6 +99,14 @@ class CatalogStore<T> extends ChangeNotifier {
   String? get loadError => _loadError;
   String? _loadError;
 
+  /// Отказ ЗАПИСИ при загрузке (#106, ревью #112): файл читается,
+  /// данные в памяти актуальны, но обновить рабочий файл не удалось.
+  /// Отдельное от [loadError] поле: «файл не читается» и «файл не
+  /// записался» — разные ситуации с разными текстами в UI; перегрузка
+  /// loadError давала ложное «повреждён… показаны заводские данные».
+  String? get saveError => _saveError;
+  String? _saveError;
+
   /// Хранилище загружено и готово к работе.
   bool get isLoaded => _loaded;
 
@@ -149,15 +157,15 @@ class CatalogStore<T> extends ChangeNotifier {
 
   /// Запись при загрузке (#106, ревью #112): отказ записи — НЕ битый
   /// файл и не отклонённый load(): данные в памяти прочитаны, поэтому
-  /// реакция — loadError с понятным текстом (его покажет снекбар), а
-  /// load() завершается штатно (_loaded, notifyListeners). Иначе
-  /// .then-цепочка в main.dart остаётся без catchError: база пуста,
-  /// сообщений нет.
+  /// реакция — saveError с понятным текстом (его покажет снекбар и
+  /// плашка), а load() завершается штатно (_loaded, notifyListeners).
+  /// Иначе .then-цепочка в main.dart остаётся без catchError: база
+  /// пуста, сообщений нет.
   Future<void> _trySaveOnLoad(String failure) async {
     try {
       await _save();
     } catch (e) {
-      _loadError = '$failure ($e)';
+      _saveError = '$failure ($e)';
     }
   }
 
@@ -243,7 +251,10 @@ class CatalogStore<T> extends ChangeNotifier {
             'удалось. Идентификаторы карточек будут выданы заново при '
             'следующем запуске');
       }
-      if (_loadError == null && _factoryVersion > _baseVersion) {
+      if (_loadError == null &&
+          _saveError == null && // ревью #112: писать всё равно некуда —
+          // подхват заводских откладывается до следующего запуска
+          _factoryVersion > _baseVersion) {
         _mergeFactory(factoryDoc[_factoryItemsKey] as List<dynamic>);
         _baseVersion = _factoryVersion;
         await _trySaveOnLoad('Новые заводские записи подхвачены, но '
@@ -403,6 +414,7 @@ class CatalogStore<T> extends ChangeNotifier {
   Future<void> _saveNow() async {
     final file = await _workingFileLoader();
     await _writer(file, exportJson());
+    _saveError = null; // успешная запись снимает ошибку загрузочной
     notifyListeners();
   }
 }
