@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:filter_calculator/data/atomic_write.dart';
 import 'package:filter_calculator/data/catalog_store.dart';
 import 'package:filter_calculator/data/product_card.dart';
 import 'package:filter_calculator/engine/calculator.dart';
@@ -121,8 +122,10 @@ void main() {
   group('миграция при загрузке (#106): id выдаётся один раз', () {
     late Directory dir;
     late File file;
+    var writes = 0;
 
-    CatalogStore<ProductCard> store() => CatalogStore<ProductCard>(
+    CatalogStore<ProductCard> store({AtomicWriter? writer}) =>
+        CatalogStore<ProductCard>(
           factoryLoader: () async => '{"version":1,"sizes":[]}',
           workingFileLoader: () async => file,
           fromJson: ProductCard.fromJson,
@@ -130,16 +133,23 @@ void main() {
           nameOf: (c) => c.name,
           factoryItemsKey: 'sizes',
           needsWorkingResave: (j) => j['id'] == null,
+          writer: writer ??
+              (f, contents) async {
+                writes++;
+                await writeTextFileAtomic(f, contents);
+              },
         );
 
     setUp(() {
       dir = Directory.systemTemp.createTempSync('cfv3_');
       file = File('${dir.path}/cards.json');
+      writes = 0;
     });
     tearDown(() async => dir.delete(recursive: true));
 
-    test('файл формата 2: загрузка выдаёт id и сохраняет; повторная '
-        'загрузка id не меняет (идемпотентно)', () async {
+    test('файл формата 2: загрузка выдаёт id и сохраняет (ровно одна '
+        'запись); повторная загрузка id не меняет (идемпотентно)',
+        () async {
       file.writeAsStringSync(jsonEncode({
         'baseVersion': 1,
         'items': [
@@ -160,6 +170,9 @@ void main() {
       expect(s1.loadError, isNull);
       final id1 = s1.items.single.id;
       expect(id1, isNotEmpty);
+      // Факт записи, а не содержимое (ревью #112): перезапись
+      // идентичным содержимым не считается отсутствием миграции.
+      expect(writes, 1);
       // Файл перезаписан с id и версией 3.
       final onDisk = (jsonDecode(file.readAsStringSync())
           as Map<String, dynamic>)['items'] as List<dynamic>;
@@ -169,20 +182,46 @@ void main() {
       final s2 = store();
       await s2.load();
       expect(s2.items.single.id, id1);
+      expect(writes, 1); // вторая загрузка не писала
     });
 
-    test('файл с id: загрузка ничего не перезаписывает', () async {
+    test('файл с id: загрузка ничего не перезаписывает (0 записей)',
+        () async {
       final c = ProductCard(name: 'ФВ', modeIndex: 0, values: const {});
       file.writeAsStringSync(jsonEncode({
         'baseVersion': 1,
         'items': [c.toJson()],
         'hidden': <String>[],
       }));
-      final before = file.readAsStringSync();
       final s = store();
       await s.load();
       expect(s.items.single.id, c.id);
-      expect(file.readAsStringSync(), before); // перезаписи не было
+      expect(writes, 0); // факт: writer не вызывался
+    });
+
+    test('отказ записи при миграции id (ревью #112): load() завершается '
+        'штатно, ошибка — в loadError, данные в памяти', () async {
+      file.writeAsStringSync(jsonEncode({
+        'baseVersion': 1,
+        'items': [
+          {
+            'formatVersion': 2,
+            'name': 'ФВ-450',
+            'modeIndex': 0,
+            'values': <String, dynamic>{},
+          },
+        ],
+        'hidden': <String>[],
+      }));
+      final s = store(writer: (f, contents) async =>
+          throw const FileSystemException('диск переполнен'));
+      await s.load(); // не отклоняется
+      expect(s.isLoaded, isTrue);
+      expect(s.items, isNotEmpty); // карточки прочитаны в память
+      expect(s.items.single.id, isNotEmpty);
+      expect(s.loadError, isNotNull);
+      expect(s.loadError, contains('Идентификаторы карточек будут '
+          'выданы заново при следующем запуске'));
     });
   });
 }

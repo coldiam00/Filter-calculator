@@ -147,6 +147,20 @@ class CatalogStore<T> extends ChangeNotifier {
   /// Заводская запись скрыта пользователем.
   bool isHidden(String name) => _hidden.contains(normalizeEntryName(name));
 
+  /// Запись при загрузке (#106, ревью #112): отказ записи — НЕ битый
+  /// файл и не отклонённый load(): данные в памяти прочитаны, поэтому
+  /// реакция — loadError с понятным текстом (его покажет снекбар), а
+  /// load() завершается штатно (_loaded, notifyListeners). Иначе
+  /// .then-цепочка в main.dart остаётся без catchError: база пуста,
+  /// сообщений нет.
+  Future<void> _trySaveOnLoad(String failure) async {
+    try {
+      await _save();
+    } catch (e) {
+      _loadError = '$failure ($e)';
+    }
+  }
+
   /// Загрузка: первый запуск — рабочий файл копией заводского;
   /// обновление приложения (version вырос) — подхват новых заводских
   /// записей без затирания пользовательских правок.
@@ -172,7 +186,8 @@ class CatalogStore<T> extends ChangeNotifier {
             .map((e) => _fromJson(e as Map<String, dynamic>)));
       _hidden.clear();
       _baseVersion = _factoryVersion;
-      await _save();
+      await _trySaveOnLoad('Стартовая база собрана из заводских данных, '
+          'но записать рабочий файл не удалось');
     } else {
       // #104: битый рабочий файл (обрыв записи, правка руками, чужое
       // устройство) не должен ронять старт приложения. Отказ чтения
@@ -216,19 +231,24 @@ class CatalogStore<T> extends ChangeNotifier {
       }
       // #106: старые записи, которым fromJson додал поля новой версии
       // (id карточки), — один раз сохранить: миграция идемпотентна.
-      // Вне try/catch: отказ ЗАПИСИ не должен выглядеть как битый файл.
+      // Вне try/catch: отказ ЗАПИСИ не должен выглядеть как битый файл —
+      // но и не должен отклонять load() (ревью #112): уводим в loadError.
       final needsResave = _needsWorkingResave;
       if (_loadError == null &&
           needsResave != null &&
           rawItems != null &&
           rawItems
               .any((e) => needsResave(e as Map<String, dynamic>))) {
-        await _save();
+        await _trySaveOnLoad('База прочитана, но обновить файл не '
+            'удалось. Идентификаторы карточек будут выданы заново при '
+            'следующем запуске');
       }
       if (_loadError == null && _factoryVersion > _baseVersion) {
         _mergeFactory(factoryDoc[_factoryItemsKey] as List<dynamic>);
         _baseVersion = _factoryVersion;
-        await _save();
+        await _trySaveOnLoad('Новые заводские записи подхвачены, но '
+            'записать рабочий файл не удалось. Подхват повторится при '
+            'следующем запуске');
       }
     }
     _loaded = true;
