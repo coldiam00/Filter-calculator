@@ -62,6 +62,9 @@ class SizePhotoStore {
     return d;
   }
 
+  /// Каталог хранилища (создаётся при необходимости) — #106 ч.2.
+  Future<Directory> dir() => _dir();
+
   /// Файл миниатюры/просмотра по имени из [CartridgeSize.photos].
   Future<File> fileFor(String name) async =>
       File('${(await _dir()).path}/$name');
