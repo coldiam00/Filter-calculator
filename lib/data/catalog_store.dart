@@ -15,6 +15,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import 'atomic_write.dart';
+
 /// Нормализация ключа записи: без учёта регистра, краевых
 /// и повторных пробелов.
 String normalizeEntryName(String name) =>
@@ -36,12 +38,14 @@ class CatalogStore<T> extends ChangeNotifier {
     required Map<String, dynamic> Function(T item) toJson,
     required String Function(T item) nameOf,
     String factoryItemsKey = 'items',
+    AtomicWriter writer = writeTextFileAtomic,
   })  : _factoryLoader = factoryLoader,
         _workingFileLoader = workingFileLoader,
         _fromJson = fromJson,
         _toJson = toJson,
         _nameOf = nameOf,
-        _factoryItemsKey = factoryItemsKey;
+        _factoryItemsKey = factoryItemsKey,
+        _writer = writer;
 
   final Future<String> Function() _factoryLoader;
   final Future<File> Function() _workingFileLoader;
@@ -51,6 +55,17 @@ class CatalogStore<T> extends ChangeNotifier {
 
   /// Ключ списка записей в заводском JSON.
   final String _factoryItemsKey;
+
+  /// Записывающая операция (#108): атомарная запись temp+rename.
+  /// Подменяется в тестах для инъекции отказа на конкретном шаге.
+  final AtomicWriter _writer;
+
+  /// Очередь сохранений (#108): два сохранения подряд не выполняются
+  /// вперемежку — каждое следующее ждёт завершения предыдущего.
+  /// Инициализация ЛЕНИВАЯ, в зоне первого вызова: Future.value() в
+  /// инициализаторе поля родился бы в зоне конструктора, и в тестах
+  /// (runAsync ↔ fake-зона) цепочка deadlock'нулась бы.
+  Future<void>? _saveChain;
 
   /// Все записи рабочего слоя (включая скрытые заводские).
   final List<T> _items = [];
@@ -170,9 +185,16 @@ class CatalogStore<T> extends ChangeNotifier {
           ..clear()
           ..addAll(hidden);
       } catch (e) {
-        _loadError =
-            'Рабочий файл повреждён и не читается ($e). Показаны заводские '
-            'данные; файл на устройстве сохранён и не перезаписан.';
+        // #108: битый файл отводится в сторону (переименованием, без
+        // чтения/перезаписи содержимого) — рабочий путь освобождается,
+        // следующее сохранение не затирает возможно восстановимые данные.
+        final quarantined = await _quarantine(file);
+        _loadError = quarantined != null
+            ? 'Рабочий файл повреждён и не читается ($e). Он отведён в '
+                'сторону: ${quarantined.path}. Показаны заводские данные.'
+            : 'Рабочий файл повреждён и не читается ($e). Показаны '
+                'заводские данные; файл на устройстве сохранён и не '
+                'перезаписан.';
         _items
           ..clear()
           ..addAll((factoryDoc[_factoryItemsKey] as List<dynamic>)
@@ -188,6 +210,21 @@ class CatalogStore<T> extends ChangeNotifier {
     }
     _loaded = true;
     notifyListeners();
+  }
+
+  /// Карантин битого рабочего файла (#108): переименование в
+  /// `<имя>.broken-<timestamp>` без чтения содержимого. null — отвести
+  /// не удалось (тогда файл просто не трогаем, поведение #104).
+  Future<File?> _quarantine(File file) async {
+    try {
+      final ts = DateTime.now()
+          .toIso8601String()
+          .replaceAll(':', '-')
+          .replaceAll('.', '-');
+      return await file.rename('${file.path}.broken-$ts');
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Подхват НОВЫХ заводских записей при обновлении приложения.
@@ -308,10 +345,21 @@ class CatalogStore<T> extends ChangeNotifier {
     await _save();
   }
 
-  Future<void> _save() async {
+  Future<void> _save() {
+    // #108: сохранения не наслаиваются — строго последовательная очередь.
+    // Содержимое снимается в момент выполнения (exportJson внутри
+    // _saveNow), поэтому файл всегда соответствует ПОСЛЕДНЕМУ состоянию.
+    final prev = _saveChain ?? Future.value();
+    final result = prev.then((_) => _saveNow());
+    // Цепочка продолжается даже после отказа одного сохранения;
+    // сама ошибка уходит вызывающему через [result] — не проглатывается.
+    _saveChain = result.then((_) {}, onError: (_) {});
+    return result;
+  }
+
+  Future<void> _saveNow() async {
     final file = await _workingFileLoader();
-    await file.create(recursive: true);
-    await file.writeAsString(exportJson());
+    await _writer(file, exportJson());
     notifyListeners();
   }
 }

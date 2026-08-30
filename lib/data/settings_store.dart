@@ -12,6 +12,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../engine/calculator.dart' show FilterShape;
+import 'atomic_write.dart';
 
 /// Значение C по умолчанию — Excel 4.11, лист «Материалы», ячейка D26.
 /// ПРЕДВАРИТЕЛЬНОЕ, подлежит калибровке (см. экран «Настройки»).
@@ -110,15 +111,18 @@ class AppSettings extends ChangeNotifier {
 
   Future<void> _save() async {
     final file = await _fileLoader();
-    await file.writeAsString(jsonEncode({
-      'version': 1,
-      'constructionC': _constructionC,
-      'constructionCByShape': _constructionCByShape,
-      // Плоские ключи формата 2.2.x продолжаем писать: откат на старую
-      // версию приложения не потеряет калибровки цилиндра/конуса.
-      'constructionCCylinder': _constructionCByShape['cylinder'],
-      'constructionCCone': _constructionCByShape['cone'],
-    }));
+    // #108: атомарная запись — обрыв не оставляет обрезанный settings.json.
+    await writeTextFileAtomic(
+        file,
+        jsonEncode({
+          'version': 1,
+          'constructionC': _constructionC,
+          'constructionCByShape': _constructionCByShape,
+          // Плоские ключи формата 2.2.x продолжаем писать: откат на старую
+          // версию приложения не потеряет калибровки цилиндра/конуса.
+          'constructionCCylinder': _constructionCByShape['cylinder'],
+          'constructionCCone': _constructionCByShape['cone'],
+        }));
   }
 
   /// Установить общее значение C. Валидация 50–400 блокирует сохранение.

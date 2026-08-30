@@ -40,20 +40,27 @@ void main() {
   tearDown(() async => tmp.delete(recursive: true));
 
   group('CatalogStore.load переживает битый рабочий файл (#104)', () {
-    test('обрезанный JSON: заводской слой + loadError, файл не тронут',
+    test('обрезанный JSON: заводской слой + loadError, файл в карантине',
         () async {
       const broken = '{"baseVersion": 1, "items": [{"name": "М704", "gro';
       await File('${tmp.path}/materials.json').writeAsString(broken);
       final c = _store(tmp);
-      // До правки: FormatException улетал в unhandled async — старт
+      // До правки (#104): FormatException улетал в unhandled async — старт
       // приложения ломался, «База» крутила вечный спиннер.
       await c.load();
       expect(c.isLoaded, isTrue);
       expect(c.loadError, isNotNull);
       expect(c.items, isEmpty); // заводской слой пуст в фикстуре
-      // Файл НЕ перезаписан — содержимое восстановимо вручную.
-      expect(await File('${tmp.path}/materials.json').readAsString(),
-          broken);
+      // #108: файл отведён в сторону (рабочий путь свободен), содержимое
+      // цело — восстановимо вручную.
+      expect(File('${tmp.path}/materials.json').existsSync(), isFalse);
+      final quarantined = tmp
+          .listSync()
+          .whereType<File>()
+          .where((f) => f.path.contains('.broken-'))
+          .toList();
+      expect(quarantined, hasLength(1));
+      expect(await quarantined.single.readAsString(), broken);
     });
 
     test('валидный JSON не той формы: то же поведение', () async {
