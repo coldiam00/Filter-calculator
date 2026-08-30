@@ -86,6 +86,7 @@ void main() {
         final drivingKey = switch (c.entryEnum) {
           CardEntry.area => 'targetArea',
           CardEntry.count => 'pleatCount',
+          CardEntry.density => 'pleatDensity',
           CardEntry.beta => 'beta',
         };
         expect(tab.fields.any((f) => f.key == drivingKey), isTrue,

@@ -27,7 +27,7 @@ void main() {
 
   const betaLabel = 'Pleat ratio (β)';
   const areaLabel = 'Площадь фильтрации целевая (A)';
-  const nLabel = 'Число гофр (N)';
+  const nLabel = 'Число гофр — всего (N)';
 
   Future<void> pumpMode(WidgetTester tester, ModeDef mode) async {
     tester.view.physicalSize = const Size(900, 4200);
@@ -427,6 +427,7 @@ void main() {
           driving: switch (calcMode) {
             CalcMode.byArea => 'targetArea',
             CalcMode.byN => 'pleatCount',
+            CalcMode.byDensity => 'pleatDensity',
             CalcMode.byBeta => 'beta',
           },
           material: mat,
@@ -477,7 +478,7 @@ void main() {
           WorkMode.pulse);
       expect(text, contains('Цилиндр — режим по числу гофр'));
       expect(text, contains('  Режим ввода: по числу гофр'));
-      expect(text, contains('  Число гофр (N): 125 шт'));
+      expect(text, contains('  Число гофр — всего (N): 125 шт'));
       // Неводящие поля тройки в «Исходные данные» не попадают.
       expect(text, isNot(contains('Pleat ratio (β):')));
       expect(text, isNot(contains('Площадь фильтрации целевая (A):')));

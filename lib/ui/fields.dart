@@ -42,9 +42,14 @@ class StrictIntegerInputFormatter extends TextInputFormatter {
       _pattern.hasMatch(newValue.text) ? newValue : oldValue;
 }
 
-/// Ключи связанной тройки гофрировки (#63): β ↔ A ↔ N. Ровно одно
-/// из них — водящее (последнее отредактированное пользователем),
-/// два других выводятся расчётом.
+/// Ключи связанной четвёрки гофрировки (#63 → #94): β ↔ A ↔ N ↔
+/// плотность. Ровно одно из них — водящее (последнее отредактированное
+/// пользователем), три других выводятся расчётом.
+const kPleatGroupKeys = {'beta', 'targetArea', 'pleatCount', 'pleatDensity'};
+
+/// Тройка β ↔ A ↔ N из #63 — подмножество [kPleatGroupKeys] без
+/// плотности. Оставлена для тестов механики #63 (З1): их смысл
+/// привязан именно к трём ключам.
 const kPleatTrioKeys = {'beta', 'targetArea', 'pleatCount'};
 
 /// Относительный допуск проверки соседней floor-ступени (#63): ровно
@@ -122,7 +127,7 @@ Set<String> requiredInputKeys(ModeDef mode, {String? driving}) {
   final drive = driving ?? mode.defaultDrivingKey;
   return {
     for (final f in mode.fields)
-      if (!kPleatTrioKeys.contains(f.key) || f.key == drive) f.key,
+      if (!kPleatGroupKeys.contains(f.key) || f.key == drive) f.key,
     kDpAllowedField.key,
   };
 }
@@ -220,6 +225,7 @@ class ModeDef {
     final calcMode = switch (driving ?? defaultDrivingKey) {
       'targetArea' => CalcMode.byArea,
       'pleatCount' => CalcMode.byN,
+      'pleatDensity' => CalcMode.byDensity,
       _ => CalcMode.byBeta,
     };
 
@@ -244,6 +250,7 @@ class ModeDef {
       beta: calcMode == CalcMode.byBeta ? v('beta') : null,
       targetArea: calcMode == CalcMode.byArea ? v('targetArea') : null,
       pleatCount: calcMode == CalcMode.byN ? v('pleatCount').round() : null,
+      pleatDensity: calcMode == CalcMode.byDensity ? v('pleatDensity') : null,
       thickness: v('thickness', 0.6),
       capsHeight: v('capsHeight', 35),
       kEff: v('kEff', 1.0),
@@ -272,6 +279,7 @@ String modeTitleFor(ModeDef mode, CalcMode calcMode) => switch (calcMode) {
       CalcMode.byBeta => '${mode.title} — прямой режим (по β)',
       CalcMode.byArea => '${mode.title} — обратный режим (по площади)',
       CalcMode.byN => '${mode.title} — режим по числу гофр',
+      CalcMode.byDensity => '${mode.title} — режим по плотности гофр',
     };
 
 /// Подпись режима ввода для отчёта и списков (#63).
@@ -279,6 +287,7 @@ String drivingLabel(CalcMode calcMode) => switch (calcMode) {
       CalcMode.byBeta => 'по β',
       CalcMode.byArea => 'по площади',
       CalcMode.byN => 'по числу гофр',
+      CalcMode.byDensity => 'по плотности гофр',
     };
 
 // --- Общие поля (из листов Excel) ---
@@ -403,13 +412,28 @@ FieldDef _targetArea(double def) => FieldDef(
 /// Поле N (#63): водящее по умолчанию — β, N подставляется расчётом,
 /// поэтому defaultValue 0 в расчёт не идёт. Ввод — целый
 /// (StrictIntegerInputFormatter).
+/// Подпись уточнена в #94: рядом появилась плотность «на 10 см» — без
+/// «всего» два соседних поля про одно и то же путались при беглом вводе.
 const _pleatCount = FieldDef(
   key: 'pleatCount',
-  label: 'Число гофр (N)',
+  label: 'Число гофр — всего (N)',
   unit: 'шт',
   hint: 'Целое число складок по окружности; шаг и β получаются фактические',
   defaultValue: 0,
 );
+
+/// Поле плотности гофр (#94): четвёртый вход связки β ↔ A ↔ N ↔
+/// плотность. Дробный ввод обязателен (одна гофра «стоит»
+/// 0.08–0.14 шт/10 см — два-три знака после запятой). Подсказка по
+/// форме: на конусе опора — у нижней крышки (плотность меняется
+/// по высоте, вверху она в полтора раза ниже).
+FieldDef _pleatDensity(String hint) => FieldDef(
+      key: 'pleatDensity',
+      label: 'Плотность гофр (на 10 см)',
+      unit: 'шт/10 см',
+      hint: hint,
+      defaultValue: 0,
+    );
 
 /// Вкладки приложения (#63): одна на форму. Режимы β/S объединены —
 /// водящее поле тройки β ↔ A ↔ N выбирается правкой пользователя,
@@ -430,6 +454,10 @@ final List<ModeDef> kModes = [
           7),
       _targetArea(10),
       _pleatCount,
+      _pleatDensity(
+          'Посчитайте гофры на участке 10 см по наружной поверхности '
+          'гибкой лентой. Точнее — посчитать на 20–30 см и разделить: '
+          'точность вырастет во столько же раз'),
       _thickness,
       _capsHeightCyl,
       _kEff,
@@ -450,6 +478,11 @@ final List<ModeDef> kModes = [
       _beta('Заданное H/W на среднем диаметре', 3),
       _targetArea(5.39),
       _pleatCount,
+      _pleatDensity(
+          'Посчитайте гофры на участке 10 см по наружной поверхности '
+          'гибкой лентой, СЧИТАТЬ У НИЖНЕЙ КРЫШКИ — на конусе плотность '
+          'меняется по высоте, вверху она в полтора раза ниже. Точнее — '
+          'посчитать на 20–30 см и разделить'),
       _thickness,
       _capsHeightCone,
       _kEff,

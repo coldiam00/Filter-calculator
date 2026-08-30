@@ -15,7 +15,7 @@ enum FilterShape { cylinder, cone }
 
 /// Режим расчёта: прямой (по β), обратный (по целевой площади)
 /// или по числу гофр N.
-enum CalcMode { byBeta, byArea, byN }
+enum CalcMode { byBeta, byArea, byN, byDensity }
 
 /// Режим работы фильтра: импульсная продувка / статический (без продувки).
 enum WorkMode { pulse, static_ }
@@ -64,6 +64,9 @@ class CalcInputs {
 
   /// Число гофр N, шт (режим byN).
   final int? pleatCount;
+
+  /// Плотность гофр, шт на 10 см (режим byDensity, #94).
+  final double? pleatDensity;
 
   /// Толщина фильтровального полотна, мм (из справочника материалов).
   final double thickness;
@@ -131,6 +134,7 @@ class CalcInputs {
     this.beta,
     this.targetArea,
     this.pleatCount,
+    this.pleatDensity,
     this.thickness = 0.6,
     this.capsHeight = 35,
     this.kEff = 1.0,
@@ -170,6 +174,15 @@ class CalcResult {
 
   /// Число гофр N (округлено вниз), шт.
   final int? pleatCount;
+
+  /// Фактическая плотность гофр на опорном диаметре, шт/10 см (#94).
+  /// Заполняется во всех режимах, когда известно N.
+  final double? pleatDensityFact;
+
+  /// Опорный диаметр замера плотности, мм (#94): цилиндр — D_out,
+  /// конус — D_низ (нижняя крышка, решение заказчика). Справочно, для
+  /// UI и отчёта; на шаг/площадь/контроли не влияет (они по D_eff).
+  final double? densityRefDiameter;
 
   /// Фактический шаг гофры при целом N, мм.
   final double? pitchFact;
@@ -252,6 +265,8 @@ class CalcResult {
     this.dEff,
     this.pitchCalc,
     this.pleatCount,
+    this.pleatDensityFact,
+    this.densityRefDiameter,
     this.pitchFact,
     this.betaFact,
     this.pleatLength,
@@ -304,6 +319,7 @@ class FilterCalculator {
         !fin(i.dInBottom) ||
         !fin(i.beta) ||
         !fin(i.targetArea) ||
+        !fin(i.pleatDensity) ||
         !fin(i.thickness) ||
         !fin(i.capsHeight) ||
         !fin(i.kEff) ||
@@ -355,6 +371,9 @@ class FilterCalculator {
     // значения расчёта не меняются (issue #87: форма-независимое ядро).
     double pOut;
     double pIn;
+    // Опорный диаметр замера плотности гофр (#94): цилиндр — D_out,
+    // конус — D_низ (нижняя крышка). Только для связки плотность ↔ N.
+    double dRef;
 
     // Switch без default: новая форма в FilterShape — ошибка компиляции здесь.
     switch (i.shape) {
@@ -376,6 +395,7 @@ class FilterCalculator {
         }
         pOut = math.pi * dOut;
         pIn = math.pi * dIn;
+        dRef = dOut;
       case FilterShape.cone:
         final dTop = i.dOutTop!, dBottom = i.dOutBottom!, dInB = i.dInBottom!;
         // Excel Конус_β!D30
@@ -398,9 +418,14 @@ class FilterCalculator {
         dEff = (dTop + dBottom) / 2;
         pOut = math.pi * dEff;
         pIn = math.pi * dInB;
+        dRef = dBottom;
     }
 
     // --- Шаг гофры расчётный W ---
+    // N, заданное напрямую: входом (byN, #63) или выведенное из плотности
+    // (byDensity, #94). Для этих режимов обратный ход ⌊P/(P/N)⌋ на double
+    // не всегда возвращает N, поэтому N идёт мимо floor-ступени.
+    int? explicitN;
     double? pitchCalc;
     if (i.mode == CalcMode.byBeta) {
       final beta = i.beta;
@@ -428,7 +453,34 @@ class FilterCalculator {
             'НЕДОСТИЖИМО: меньше одной гофры на окружности — увеличьте β/площадь или диаметр');
       } else if (pleatHeight != null && n != null && n >= 1) {
         // Excel Цилиндр_β!D33 — в режиме по N расчётный шаг равен фактическому: floor-ступени нет
+        explicitN = n;
         pitchCalc = pOut / n;
+      }
+    } else if (i.mode == CalcMode.byDensity) {
+      final d = i.pleatDensity;
+      if (pleatHeight != null && d != null && d > 0) {
+        // #94: N = round(плотность · π · D_ref / 100), плотность в шт/10 см.
+        // Округление к ближайшему: плотность — оценка самого N, а не
+        // ограничение «уместить не больше»; отбрасывание вниз давало бы
+        // систематическое занижение.
+        final nd = d * math.pi * dRef / 100;
+        if (!nd.isFinite || nd > 9007199254740992) {
+          // Выше 2^53 double не различает соседние целые — round
+          // бессмыслен. Понятная ошибка вместо мусорного N (#104).
+          errors.add('НЕДОСТИЖИМО: шаг гофры вне диапазона конечных чисел — '
+              'уменьшите β/площадь или измените диаметры');
+        } else {
+          final n = nd.round();
+          if (n < 1) {
+            // Текст скопирован из блока floor-ступени ниже (не переписывать).
+            errors.add(
+                'НЕДОСТИЖИМО: меньше одной гофры на окружности — увеличьте β/площадь или диаметр');
+          } else {
+            // Как в byN: расчётный шаг равен фактическому, floor-ступени нет.
+            explicitN = n;
+            pitchCalc = pOut / n;
+          }
+        }
       }
     }
 
@@ -437,20 +489,18 @@ class FilterCalculator {
     double? pitchFact;
     double? betaFact;
     if (pitchCalc != null) {
-      // Excel Цилиндр_β!D32 — округлено ВНИЗ до целого;
-      // в режиме byN число гофр задано пользователем: обратный ход
+      // Excel Цилиндр_β!D32 — округлено ВНИЗ до целого; в режимах byN и
+      // byDensity число гофр уже известно (explicitN): обратный ход
       // ⌊P/(P/N)⌋ на double не всегда возвращает N.
       // #104: конечный вход может дать нефинитное частное (pitchCalc ≈ 0
       // при экстремальных β/A либо pOut = ∞ при D ≈ 1e308) — понятная
       // ошибка вместо UnsupportedError от floor() на NaN/Infinity.
-      final quotient =
-          i.mode == CalcMode.byN ? i.pleatCount!.toDouble() : pOut / pitchCalc;
+      final quotient = explicitN?.toDouble() ?? pOut / pitchCalc;
       if (!quotient.isFinite) {
         errors.add('НЕДОСТИЖИМО: шаг гофры вне диапазона конечных чисел — '
             'уменьшите β/площадь или измените диаметры');
       } else {
-        final n =
-            i.mode == CalcMode.byN ? i.pleatCount! : quotient.floor();
+        final n = explicitN ?? quotient.floor();
         if (n < 1) {
           // В Excel этот случай падает в #DIV/0! — здесь понятное сообщение.
           errors.add(
@@ -463,6 +513,14 @@ class FilterCalculator {
           betaFact = pleatHeight! / pitchFact;
         }
       }
+    }
+
+    // --- Плотность гофр (#94): фактическая плотность на опорном
+    // диаметре — во всех режимах, когда известно N. Опора — dRef
+    // (цилиндр D_out, конус D_низ), НЕ D_eff.
+    double? pleatDensityFact;
+    if (pleatCount != null) {
+      pleatDensityFact = pleatCount * 100 / (math.pi * dRef);
     }
 
     // --- Длины и площадь ---
@@ -601,6 +659,8 @@ class FilterCalculator {
       dEff: dEff,
       pitchCalc: pitchCalc,
       pleatCount: pleatCount,
+      pleatDensityFact: pleatDensityFact,
+      densityRefDiameter: dRef,
       pitchFact: pitchFact,
       betaFact: betaFact,
       pleatLength: pleatLength,
