@@ -36,6 +36,16 @@ const kExchangeFileExtension = 'fcards';
 bool _looksLikeJpeg(Uint8List b) =>
     b.length > 3 && b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF;
 
+/// Белый список имён снимков (ревью #114): только базовое имя файла —
+/// без разделителей и «..». Имя из архива/карточки попадает в путь
+/// записи дословно; «photos/../cards.json» иначе уводит запись за
+/// пределы size_photos/ и обходит staging (tmp/../x не убирается
+/// finally). Не прошедшее имя — в brokenPhotos, карточка
+/// импортируется без этого снимка.
+final _safePhotoName = RegExp(r'^[A-Za-z0-9._-]+$');
+bool _isSafePhotoName(String name) =>
+    _safePhotoName.hasMatch(name) && !name.contains('..');
+
 /// Хэш содержимого снимка (FNV-1a 64): сравнение фото при слиянии —
 /// множеством по СОДЕРЖИМОМУ, а не по именам (имена при импорте
 /// переписываются на свободные).
@@ -158,12 +168,17 @@ CardExchangeBundle parseExchangeArchive(Uint8List bytes) {
   final inArchive = <String, Uint8List>{};
   for (final f in archive.files) {
     if (!f.isFile || !f.name.startsWith('photos/')) continue;
-    inArchive[f.name.substring('photos/'.length)] =
-        Uint8List.fromList(f.content as List<int>);
+    final name = f.name.substring('photos/'.length);
+    if (!_isSafePhotoName(name)) continue; // обход пути — не снимок
+    inArchive[name] = Uint8List.fromList(f.content as List<int>);
   }
   for (final c in cards) {
     for (final name in c.photos) {
       if (photos.containsKey(name) || broken.contains(name)) continue;
+      if (!_isSafePhotoName(name)) {
+        broken.add(name); // ссылка с «..»/разделителем — как битая
+        continue;
+      }
       final bytes = inArchive[name];
       if (bytes == null || !_looksLikeJpeg(bytes)) {
         broken.add(name);
@@ -202,14 +217,27 @@ class CardImportReport {
   }
 }
 
-/// Свободное в базе имя для приезжей карточки: правила именования не
-/// трогаем (#106 ч.1) — проверка через существующие nameExists и
-/// normalizeEntryName.
-String freeCardName(CatalogStore<ProductCard> store, String base) {
-  if (!store.nameExists(normalizeEntryName(base))) return base;
+/// Занятость имени — по НАКАПЛИВАЕМОМУ списку items (ревью #114):
+/// store видит состояние до импорта и не знает ни о карточках,
+/// добавленных этим же файлом, ни о заменах — проверка по store дала
+/// бы [KS, KS]. Имя — ключ уникальности (add/update/открытие).
+/// [exceptId] — заменяемая карточка: её имя для неё же не занято.
+bool _nameTaken(List<ProductCard> items, String name,
+        {String? exceptId}) =>
+    items.any((c) =>
+        c.id != exceptId &&
+        normalizeEntryName(c.name) == normalizeEntryName(name));
+
+/// Свободное имя для приезжей карточки: правила именования не трогаем
+/// (#106 ч.1) — normalizeEntryName и суффикс « (N)».
+String freeCardName(List<ProductCard> items, String base,
+    {String? exceptId}) {
+  if (!_nameTaken(items, base, exceptId: exceptId)) return base;
   for (var i = 2;; i++) {
     final candidate = '$base ($i)';
-    if (!store.nameExists(normalizeEntryName(candidate))) return candidate;
+    if (!_nameTaken(items, candidate, exceptId: exceptId)) {
+      return candidate;
+    }
   }
 }
 
@@ -291,8 +319,8 @@ Future<CardImportReport> mergeCardExchange({
       // Новый id. Имя занято чужой карточкой → обе живут, приезжей —
       // свободное имя (молча сливать разные карточки недопустимо).
       var card = incoming;
-      if (store.nameExists(normalizeEntryName(card.name))) {
-        card = card.copyWith(name: freeCardName(store, card.name));
+      if (_nameTaken(items, card.name)) {
+        card = card.copyWith(name: freeCardName(items, card.name));
         report.renamed++;
       }
       final withPhotos = await withImportedPhotos(card);
@@ -308,16 +336,25 @@ Future<CardImportReport> mergeCardExchange({
     final incomingHashes = incoming.photos
         .map((p) => photoContentHash(bundle.photos[p]!))
         .toSet();
-    final samePhotos = incomingHashes.length ==
-            (await existingHashes(existing)).length &&
-        incomingHashes.containsAll(await existingHashes(existing));
+    final existingH = await existingHashes(existing); // один раз
+    final samePhotos = incomingHashes.length == existingH.length &&
+        existingH.containsAll(incomingHashes);
     if (sameFields && samePhotos) {
       report.skippedIdentical++;
       continue;
     }
     switch (await resolveConflict(existing, incoming)) {
       case CardConflictChoice.replace:
-        final card = await withImportedPhotos(incoming);
+        // Имя приезжей может быть занято ДРУГОЙ карточкой (ревью
+        // #114: отправитель переименовал) — тогда свободное имя.
+        var card = incoming;
+        if (_nameTaken(items, card.name, exceptId: existing.id)) {
+          card = card.copyWith(
+              name: freeCardName(items, card.name,
+                  exceptId: existing.id));
+          report.renamed++;
+        }
+        card = await withImportedPhotos(card);
         final idx = items.indexWhere((e) => e.id == existing.id);
         items[idx] = card;
         report.replaced++;
@@ -327,7 +364,7 @@ Future<CardImportReport> mergeCardExchange({
         // Копия — ДРУГАЯ карточка: новый id + свободное имя, иначе
         // каждый следующий импорт снова упрётся в тот же конфликт.
         var card = ProductCard(
-          name: freeCardName(store, incoming.name),
+          name: freeCardName(items, incoming.name),
           modeIndex: incoming.modeIndex,
           shape: incoming.shape,
           entry: incoming.entry,

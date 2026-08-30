@@ -251,9 +251,81 @@ void main() {
       expect(report.unavailable, 1);
       expect(s.items.single.shapeEnum, isNull); // не открывается (#87)
     });
+
+    test('replace: имя приезжей занято другой карточкой → свободное '
+        'имя, коллизии [KS, KS] нет (ревью #114)', () async {
+      final fv = card('FV');
+      final ks = card('KS', shape: 'cone');
+      await seedStore([fv, ks]);
+      // Отправитель переименовал FV → KS (тот же id).
+      final incoming = fv.copyWith(name: 'KS');
+      final s = store();
+      await s.load();
+      final report = await mergeCardExchange(
+        store: s,
+        photosDir: photosDir,
+        bundle: CardExchangeBundle([incoming], const {}, const []),
+        resolveConflict: (a, b) async => CardConflictChoice.replace,
+      );
+      expect(report.replaced, 1);
+      expect(report.renamed, 1);
+      final names = s.items.map((c) => c.name).toSet();
+      expect(names.length, s.items.length); // имена уникальны
+      expect(names, containsAll(['KS', 'KS (2)']));
+    });
+
+    test('две новые одноимённые карточки в одном файле → обе, '
+        'имена уникальны (ревью #114)', () async {
+      final s = store();
+      await s.load();
+      final report = await mergeCardExchange(
+        store: s,
+        photosDir: photosDir,
+        bundle: CardExchangeBundle(
+            [card('Дубль'), card('Дубль', comment: 'вторая')],
+            const {},
+            const []),
+        resolveConflict: neverConflict,
+      );
+      expect(report.added, 2);
+      expect(s.items.map((c) => c.name),
+          containsAll(['Дубль', 'Дубль (2)']));
+    });
   });
 
   group('фото', () {
+    test('обход пути: имя с «..» не выходит за size_photos '
+        '(ревью #114, фикстура собрана python zipfile — пакет archive '
+        'нормализует имена при записи)', () async {
+      final bytes =
+          File('test/fixtures/traversal.fcards').readAsBytesSync();
+      final bundle = parseExchangeArchive(bytes);
+      // Ссылка с «..» признана битой, обычный снимок жив.
+      expect(bundle.brokenPhotos, ['../cards.json']);
+      expect(bundle.photos.keys, ['ok.jpg']);
+      final s = store();
+      await s.load();
+      final report = await mergeCardExchange(
+        store: s,
+        photosDir: photosDir,
+        bundle: bundle,
+        resolveConflict: neverConflict,
+      );
+      expect(report.added, 1);
+      expect(report.missingPhotos, 1);
+      expect(s.items.single.photos, ['ok.jpg']);
+      // За пределами size_photos ничего не появилось: рабочий файл
+      // остался базой карточек, посторонних файлов нет.
+      expect(photosDir.listSync().length, 1);
+      final outside = dir
+          .listSync()
+          .map((e) => e.path.split(RegExp(r'[\\/]')).last)
+          .toSet();
+      expect(outside, containsAll(['cards.json', 'size_photos']));
+      expect(outside.length, 2);
+      expect(jsonDecode(file.readAsStringSync())['items'], isList);
+    });
+
     test('битый/отсутствующий снимок: карточка без него, остальные целы',
         () async {
       final c = card('ФВ', photos: ['good.jpg', 'gone.jpg', 'bad.jpg']);
