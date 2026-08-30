@@ -77,19 +77,37 @@ class ReportBuilder {
   static const double _photoHeaderFontSize = 12;
   static const double _photoHeaderGap = 6;
 
-  /// Поля ввода для раздела «Исходные данные» (#63): все поля режима,
-  /// кроме неводящих полей тройки β/A/N — порядок и подписи полей
-  /// сохраняются, поэтому для byBeta/byArea текст совпадает с 2.1.1.
+  /// Поля ввода для раздела «Исходные данные» (#63 → #94): все поля
+  /// режима, кроме неводящих полей четвёрки β/A/N/плотность — порядок
+  /// и подписи полей сохраняются, поэтому для byBeta/byArea текст
+  /// совпадает с 2.1.1.
   List<FieldDef> _inputFields() {
     final drivingKey = switch (calcMode) {
       CalcMode.byArea => 'targetArea',
       CalcMode.byN => 'pleatCount',
+      CalcMode.byDensity => 'pleatDensity',
       CalcMode.byBeta => 'beta',
     };
     return [
       for (final f in mode.fields)
-        if (!kPleatTrioKeys.contains(f.key) || f.key == drivingKey) f,
+        if (!kPleatGroupKeys.contains(f.key) || f.key == drivingKey) f,
     ];
+  }
+
+  /// Подпись поля ввода в отчёте. Для водящей плотности (#94) —
+  /// с опорой замера из результата: «Плотность гофр (на 10 см,
+  /// у нижней крышки ⌀225)» на конусе, «(на 10 см, на ⌀400)» на
+  /// цилиндре. Остальные поля — без изменений.
+  String _inputLabel(FieldDef f) {
+    if (f.key != 'pleatDensity') return f.label;
+    final d = result.densityRefDiameter;
+    if (d == null) return f.label;
+    final dText = _num(d);
+    return switch (mode.shape) {
+      FilterShape.cylinder => 'Плотность гофр (на 10 см, на ⌀$dText)',
+      FilterShape.cone =>
+        'Плотность гофр (на 10 см, у нижней крышки ⌀$dText)',
+    };
   }
 
   /// Текстовая сводка (для share / буфера обмена).
@@ -102,11 +120,12 @@ class ReportBuilder {
       ..writeln('ВХОДНЫЕ ДАННЫЕ:');
     for (final f in _inputFields()) {
       final v = values[f.key] ?? f.defaultValue;
-      b.writeln('  ${f.label}: ${_num(v)} ${f.unit}');
+      b.writeln('  ${_inputLabel(f)}: ${_num(v)} ${f.unit}');
     }
-    if (calcMode == CalcMode.byN) {
-      // Строка режима — только для byN (#63): у byBeta/byArea режим
-      // виден из заголовка, а их текст обязан остаться побайтно тем же.
+    if (calcMode == CalcMode.byN || calcMode == CalcMode.byDensity) {
+      // Строка режима — только для byN/byDensity (#63, #94): у
+      // byBeta/byArea режим виден из заголовка, а их текст обязан
+      // остаться побайтно тем же.
       b.writeln('  Режим ввода: ${drivingLabel(calcMode)}');
     }
     for (final row in _conditionRows()) {

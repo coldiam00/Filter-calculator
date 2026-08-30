@@ -153,6 +153,7 @@ class _ModeScreenState extends State<ModeScreen>
           widget.cards?.find(widget.initialCardName!)?.entryEnum) {
         CardEntry.area => 'targetArea',
         CardEntry.count => 'pleatCount',
+        CardEntry.density => 'pleatDensity',
         _ => 'beta',
       };
     }
@@ -259,9 +260,10 @@ class _ModeScreenState extends State<ModeScreen>
     _lastText[key] = text;
     final v = double.tryParse(text.replaceAll(',', '.'));
     if (v != null) widget.bus.update(key, v, this);
-    if (kPleatTrioKeys.contains(key)) {
+    if (kPleatGroupKeys.contains(key)) {
       // Водящее — последнее отредактированное пользователем поле
-      // тройки (#63); автоподстановка сюда не доходит (_applyingDerived).
+      // четвёрки (#63 → #94); автоподстановка сюда не доходит
+      // (_applyingDerived).
       _drivingKey = key;
     } else {
       // Геометрия/условия изменились — каноническое N и записанные
@@ -349,6 +351,7 @@ class _ModeScreenState extends State<ModeScreen>
   CalcMode get _drivingMode => switch (_drivingKey) {
         'targetArea' => CalcMode.byArea,
         'pleatCount' => CalcMode.byN,
+        'pleatDensity' => CalcMode.byDensity,
         _ => CalcMode.byBeta,
       };
 
@@ -388,7 +391,10 @@ class _ModeScreenState extends State<ModeScreen>
         _derivedText[drive] == _controllers[drive]!.text) {
       return _runByN(_canonicalN!);
     }
-    if (drive == 'pleatCount') {
+    if (drive == 'pleatCount' || drive == 'pleatDensity') {
+      // #94: для плотности механика «канонического N» не нужна —
+      // плотность_факт(N) попадает в центр интервала round, обратный
+      // ход возвращает ровно N (устойчивость — тестом).
       return FilterCalculator.calculate(_buildInputs(_values, drive));
     }
     // Вывод N из пользовательского β/A: N₀ от движка + проверка
@@ -409,11 +415,11 @@ class _ModeScreenState extends State<ModeScreen>
     return _runByN(n);
   }
 
-  /// Автоподстановка связанных полей тройки (#63): два неводящих
-  /// поля перезаписываются расчётными значениями и однократно
+  /// Автоподстановка связанных полей четвёрки (#63 → #94): три
+  /// неводящих поля перезаписываются расчётными значениями и однократно
   /// подсвечиваются. Поле в фокусе не перезаписывается никогда.
   /// Значения форматируются так, чтобы проходить строгий форматтер:
-  /// β — до 3 знаков, A — до 3 знаков, N — целое.
+  /// β — до 3 знаков, A — до 3 знаков, N — целое, плотность — до 3.
   void _syncDerivedFields() {
     final r = _result;
     if (r == null || r.errors.isNotEmpty) return;
@@ -425,6 +431,8 @@ class _ModeScreenState extends State<ModeScreen>
         'targetArea': _fmtTrio(r.area!),
       if (drive != 'pleatCount' && r.pleatCount != null)
         'pleatCount': '${r.pleatCount}',
+      if (drive != 'pleatDensity' && r.pleatDensityFact != null)
+        'pleatDensity': _fmtTrio(r.pleatDensityFact!),
     };
     _canonicalN = r.pleatCount;
     _applyingDerived = true;
@@ -608,10 +616,11 @@ class _ModeScreenState extends State<ModeScreen>
     final drivingKey = switch (c.entryEnum) {
       CardEntry.area => 'targetArea',
       CardEntry.count => 'pleatCount',
+      CardEntry.density => 'pleatDensity',
       CardEntry.beta => 'beta',
     };
     for (final e in c.values.entries) {
-      if (kPleatTrioKeys.contains(e.key) && e.key != drivingKey) continue;
+      if (kPleatGroupKeys.contains(e.key) && e.key != drivingKey) continue;
       if (_values[e.key] != e.value) return true;
     }
     return false;
@@ -626,6 +635,7 @@ class _ModeScreenState extends State<ModeScreen>
     _drivingKey = switch (c.entryEnum) {
       CardEntry.area => 'targetArea',
       CardEntry.count => 'pleatCount',
+      CardEntry.density => 'pleatDensity',
       CardEntry.beta => 'beta',
     };
     // Каноническое N и записанные тексты относятся к прежнему
@@ -679,6 +689,7 @@ class _ModeScreenState extends State<ModeScreen>
       entry: switch (_drivingKey) {
         'targetArea' => 'area',
         'pleatCount' => 'count',
+        'pleatDensity' => 'density',
         _ => 'beta',
       },
       values: _values,
@@ -899,7 +910,9 @@ class _ModeScreenState extends State<ModeScreen>
   static const _geometryKeys = {
     'height', 'dOut', 'dIn', 'dOutTop', 'dOutBottom', 'dInBottom', 'capsHeight',
   };
-  static const _pleatKeys = {'beta', 'targetArea', 'pleatCount', 'gap', 'kEff'};
+  static const _pleatKeys = {
+    'beta', 'targetArea', 'pleatCount', 'pleatDensity', 'gap', 'kEff',
+  };
 
   /// Порядок числовых полей на экране (для TextInputAction next/done).
   List<String> get _visibleFieldOrder => [
@@ -922,6 +935,19 @@ class _ModeScreenState extends State<ModeScreen>
   String _fmt(String key) {
     final v = _values[key];
     return v == null ? '—' : _toText(v);
+  }
+
+  /// Опора замера плотности для строки факта (#94): « (на ⌀400)» для
+  /// цилиндра, « (у нижней крышки, ⌀225)» для конуса. Диаметр — из
+  /// результата (densityRefDiameter), не вычисляется на экране.
+  String _densityRefSuffix(CalcResult r) {
+    final d = r.densityRefDiameter;
+    if (d == null) return '';
+    final dText = _toText(d);
+    return switch (widget.mode.shape) {
+      FilterShape.cylinder => ' (на ⌀$dText)',
+      FilterShape.cone => ' (у нижней крышки, ⌀$dText)',
+    };
   }
 
   Widget _field(FieldDef f) {
@@ -1273,6 +1299,7 @@ class _ModeScreenState extends State<ModeScreen>
     final drivingSummary = switch (_drivingKey) {
       'targetArea' => 'A=${_fmt('targetArea')} м²',
       'pleatCount' => 'N=${_fmt('pleatCount')} шт',
+      'pleatDensity' => 'пл=${_fmt('pleatDensity')} шт/10 см',
       _ => 'β=${_fmt('beta')}',
     };
     final summary = '$drivingSummary, g=${_fmt('gap')}, k_eff=${_fmt('kEff')}';
@@ -1284,14 +1311,19 @@ class _ModeScreenState extends State<ModeScreen>
       children: [
         for (final f in widget.mode.fields)
           if (_pleatKeys.contains(f.key)) _field(f),
-        // Строка факта (#63): N и фактические β/A на каждом пересчёте.
+        // Строка факта (#63 → #94): N, фактические β/A и плотность
+        // на опорном диаметре (скобки — опора: цилиндр «на ⌀D_out»,
+        // конус «у нижней крышки, ⌀D_низ») на каждом пересчёте.
         if (r != null && r.errors.isEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 2),
             child: Text(
               'N = ${r.pleatCount ?? '—'} гофр · '
               'факт: β = ${r.betaFact == null ? '—' : _fmtTrio(r.betaFact!)}, '
-              'A = ${r.area == null ? '—' : _fmtTrio(r.area!)} м²',
+              'A = ${r.area == null ? '—' : _fmtTrio(r.area!)} м² · '
+              'плотность = ${r.pleatDensityFact == null ? '—' : _fmtTrio(r.pleatDensityFact!)} '
+              'шт/10 см'
+              '${_densityRefSuffix(r)}',
               // Цвет из схемы, не из палитры: blueGrey не проходит
               // WCAG AA (4.26 при пороге 4.5 для мелкого текста).
               style: Theme.of(context).textTheme.bodySmall?.copyWith(

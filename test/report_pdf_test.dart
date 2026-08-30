@@ -71,6 +71,7 @@ void main() {
         driving: switch (calcMode) {
           CalcMode.byArea => 'targetArea',
           CalcMode.byN => 'pleatCount',
+          CalcMode.byDensity => 'pleatDensity',
           CalcMode.byBeta => 'beta',
         },
         material: mat,

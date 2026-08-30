@@ -9,10 +9,10 @@ library;
 import '../engine/calculator.dart' show FilterShape, WorkMode;
 import 'material.dart';
 
-/// Водящее поле тройки гофрировки (#63): по β / по площади / по числу
-/// гофр. В JSON — строкой (`name`), не индексом: состав режимов
-/// меняется, строка устойчива.
-enum CardEntry { beta, area, count }
+/// Водящее поле четвёрки гофрировки (#63 → #94): по β / по площади /
+/// по числу гофр / по плотности. В JSON — строкой (`name`), не
+/// индексом: состав режимов меняется, строка устойчива.
+enum CardEntry { beta, area, count, density }
 
 /// Карточка продукта в «Базе».
 class ProductCard {

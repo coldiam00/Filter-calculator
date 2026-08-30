@@ -94,6 +94,7 @@ class BaseScreenState extends State<BaseScreen> {
     final entry = switch (c.entryEnum) {
       CardEntry.area => drivingLabel(CalcMode.byArea),
       CardEntry.count => drivingLabel(CalcMode.byN),
+      CardEntry.density => drivingLabel(CalcMode.byDensity),
       CardEntry.beta => drivingLabel(CalcMode.byBeta),
     };
     return '${tab?.shortTitle ?? '—'} · $entry';
