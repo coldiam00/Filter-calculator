@@ -1,8 +1,13 @@
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 
+import '../data/card_exchange.dart';
 import '../data/catalog_store.dart';
 import '../data/product_card.dart';
 import '../data/size_photo_store.dart';
@@ -52,6 +57,111 @@ class BaseScreenState extends State<BaseScreen> {
 
   /// Публичная перезагрузка — вызывается при открытии вкладки (#13).
   void reload() => _onChanged();
+
+  /// Экспорт всей базы в файл обмена (#106 ч.2): видимые карточки
+  /// (скрытые не выгружаются) + только их снимки. Архив пишется во
+  /// временный каталог и сразу уходит в «Поделиться» — атомарность
+  /// там ничего не защищает, обрыв = неудавшийся экспорт.
+  Future<void> _exportBase() async {
+    try {
+      final cards = widget.cards.items;
+      final photoPaths = <String>[];
+      for (final c in cards) {
+        for (final p in c.photos) {
+          final f = await widget.photos.fileFor(p);
+          if (f.existsSync()) photoPaths.add(f.path);
+        }
+      }
+      final bytes = await compute(buildExchangeArchiveTask,
+          (<Map<String, dynamic>>[for (final c in cards) c.toJson()],
+              photoPaths));
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/cards_'
+          '${DateTime.now().millisecondsSinceEpoch}'
+          '.$kExchangeFileExtension');
+      await file.writeAsBytes(bytes);
+      await Share.shareXFiles([XFile(file.path)],
+          text: 'База карточек (${cards.length})');
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Ошибка экспорта: $e')));
+      }
+    }
+  }
+
+  /// Импорт базы из файла обмена (#106 ч.2). Выбор — FileType.any:
+  /// FileType.custom с неизвестным системе расширением на Android не
+  /// открывает диалог вовсе (file_picker FileUtils/FilePickerPlugin),
+  /// а чужой файл всё равно отбивает валидация по manifest.json.
+  Future<void> _importBase() async {
+    final picked = await FilePicker.platform.pickFiles(
+      dialogTitle: 'Импорт карточек',
+      type: FileType.any,
+      withData: true,
+    );
+    if (picked == null || picked.files.isEmpty || !mounted) return;
+    try {
+      final f = picked.files.first;
+      final bytes = f.bytes ?? await File(f.path!).readAsBytes();
+      final bundle = await compute(parseExchangeArchive, bytes);
+      if (!mounted) return;
+      final report = await mergeCardExchange(
+        store: widget.cards,
+        photosDir: await widget.photos.dir(),
+        bundle: bundle,
+        resolveConflict: (existing, incoming) async =>
+            await _askConflict(existing, incoming) ??
+            CardConflictChoice.keepOwn,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Импорт: ${report.summary()}')));
+      }
+    } on FormatException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Ошибка импорта: ${e.message}')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Ошибка импорта: $e')));
+      }
+    }
+  }
+
+  /// Конфликт «тот же id, содержимое отличается» (#106 ч.2): обе
+  /// версии по createdAt, выбор — заменить / оставить своё / копией.
+  Future<CardConflictChoice?> _askConflict(
+      ProductCard existing, ProductCard incoming) {
+    final fmt = DateFormat('dd.MM.yyyy HH:mm');
+    return showDialog<CardConflictChoice>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('«${existing.name}»: разные версии'),
+        content: Text('Карточка с тем же идентификатором уже есть, но '
+            'содержимое отличается.\n\n'
+            'Здесь: ${fmt.format(existing.createdAt)}\n'
+            'В файле: ${fmt.format(incoming.createdAt)}'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, CardConflictChoice.keepOwn),
+            child: const Text('Оставить свою'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, CardConflictChoice.addCopy),
+            child: const Text('Добавить копией'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, CardConflictChoice.replace),
+            child: const Text('Заменить'),
+          ),
+        ],
+      ),
+    );
+  }
+
 
   /// Поиск по имени и комментарию — регистронезависимо (образец #29).
   List<ProductCard> get _visible {
@@ -254,14 +364,38 @@ class BaseScreenState extends State<BaseScreen> {
         ),
       Padding(
         padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
-        child: TextField(
-          decoration: const InputDecoration(
-            prefixIcon: Icon(Icons.search),
-            hintText: 'Поиск по имени или комментарию',
-            isDense: true,
+        child: Row(children: [
+          Expanded(
+            child: TextField(
+              decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.search),
+                hintText: 'Поиск по имени или комментарию',
+                isDense: true,
+              ),
+              onChanged: (v) => setState(() => _search = v),
+            ),
           ),
-          onChanged: (v) => setState(() => _search = v),
-        ),
+          // Обмен файлом (#106 ч.2): вся база ↔ .fcards.
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.ios_share),
+            tooltip: 'Обмен карточками файлом',
+            onSelected: (v) {
+              switch (v) {
+                case 'export':
+                  _exportBase();
+                case 'import':
+                  _importBase();
+              }
+            },
+            itemBuilder: (ctx) => const [
+              PopupMenuItem(
+                  value: 'export',
+                  child: Text('Экспорт базы (файл .fcards)')),
+              PopupMenuItem(
+                  value: 'import', child: Text('Импорт из файла…')),
+            ],
+          ),
+        ]),
       ),
       Expanded(
         child: items.isEmpty

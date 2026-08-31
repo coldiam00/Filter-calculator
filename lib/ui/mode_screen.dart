@@ -1,9 +1,13 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 
+import '../data/card_exchange.dart';
 import '../data/catalog_store.dart';
 import '../data/dust.dart';
 import '../data/material.dart';
@@ -718,6 +722,32 @@ class _ModeScreenState extends State<ModeScreen>
     );
   }
 
+  /// Экспорт выбранной карточки в файл обмена (#106 ч.2): карточка +
+  /// только её снимки, дальше — тот же «Поделиться», что у PDF.
+  Future<void> _exportSelectedCard() async {
+    final c = _selectedCard;
+    final photos = widget.sizePhotos;
+    if (c == null || photos == null) return;
+    try {
+      final photoPaths = <String>[];
+      for (final p in c.photos) {
+        final f = await photos.fileFor(p);
+        if (f.existsSync()) photoPaths.add(f.path);
+      }
+      final bytes = await compute(buildExchangeArchiveTask,
+          (<Map<String, dynamic>>[c.toJson()], photoPaths));
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/card_'
+          '${DateTime.now().millisecondsSinceEpoch}'
+          '.$kExchangeFileExtension');
+      await file.writeAsBytes(bytes);
+      await Share.shareXFiles([XFile(file.path)],
+          text: 'Карточка «${c.name}»');
+    } catch (e) {
+      if (mounted) _showCardError('Ошибка экспорта: $e');
+    }
+  }
+
   /// Переименовать выбранную карточку (#60 → #80): диалог с текущим
   /// именем; выбор сохраняется за переименованной записью. Фото и
   /// комментарий не трогаются (#78, copyWith).
@@ -1264,6 +1294,12 @@ class _ModeScreenState extends State<ModeScreen>
             onPressed:
                 selected == null ? null : _updateSelectedCardFromFields,
             icon: const Icon(Icons.sync),
+          ),
+          // Экспорт одной карточки файлом (#106 ч.2).
+          IconButton(
+            tooltip: 'Поделиться карточкой (файл .fcards)',
+            onPressed: selected == null ? null : _exportSelectedCard,
+            icon: const Icon(Icons.ios_share),
           ),
           IconButton(
             tooltip: 'Удалить карточку',
