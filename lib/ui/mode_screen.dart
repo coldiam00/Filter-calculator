@@ -252,6 +252,25 @@ class _ModeScreenState extends State<ModeScreen>
   static String _toText(double v) =>
       v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toString();
 
+  /// Подпись пункта списка материалов (#115): группа, плотность,
+  /// класс очистки. Собирается из непустых кусков — без висящих
+  /// разделителей. «Пусто» — это '' после trim ИЛИ '—': Excel-импортёр
+  /// пишет прочерк (material_excel.dart), карточка из .fcards или
+  /// ручной ввод может дать пустую строку. Плотность есть всегда
+  /// (required в конструкторе и в импорте).
+  static String _materialSubtitle(FilterMaterial item) {
+    bool blank(String s) {
+      final v = s.trim();
+      return v.isEmpty || v == '—';
+    }
+
+    return [
+      if (!blank(item.group)) item.group.trim(),
+      'ρ = ${_toText(item.density)} г/м²',
+      if (!blank(item.cleanClass)) 'класс ${item.cleanClass.trim()}',
+    ].join(' · ');
+  }
+
   void _onFieldChanged(String key) {
     final text = _controllers[key]!.text;
     if (_applyingFromBus || _applyingDerived) {
@@ -1392,11 +1411,47 @@ class _ModeScreenState extends State<ModeScreen>
       children: [
         DropdownButtonFormField<String>(
           initialValue: m?.name,
+          // #56: без isExpanded пункт не ужимается по ширине поля —
+          // длинное имя даёт overflow в закрытом виде (как в
+          // materials_screen.dart и dust_screen.dart).
+          isExpanded: true,
+          // Двухстрочный пункт: высота по содержимому. У
+          // DropdownButtonFormField itemHeight по умолчанию null =
+          // размер по содержимому (в отличие от DropdownButton, где
+          // умолчание kMinInteractiveDimension = 48 pt и двухстрочный
+          // пункт обрезался бы). Явный null — защита от возврата к
+          // фиксированной высоте: при фиксированных 48 pt тест
+          // «пункт не обрезан по высоте» краснеет (RenderFlex overflow).
+          itemHeight: null,
           decoration: const InputDecoration(labelText: 'Материал'),
           hint: const Text('Выбрать из справочника'),
+          // Закрытый селектор рисует выбранный пункт тем же виджетом,
+          // что и список, — двухстрочный пункт вылез бы из поля ввода.
+          // Обязан вернуть столько же элементов в том же порядке, что items.
+          selectedItemBuilder: (context) => [
+            for (final item in widget.materials?.items ?? <FilterMaterial>[])
+              Text(item.name, overflow: TextOverflow.ellipsis),
+          ],
           items: [
             for (final item in widget.materials?.items ?? <FilterMaterial>[])
-              DropdownMenuItem(value: item.name, child: Text(item.name)),
+              DropdownMenuItem(
+                value: item.name,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(item.name),
+                    Text(
+                      _materialSubtitle(item),
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color:
+                                Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
+                    ),
+                  ],
+                ),
+              ),
           ],
           onChanged: (name) {
             if (name == null) return;
