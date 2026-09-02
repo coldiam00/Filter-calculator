@@ -130,6 +130,22 @@ class FilterMaterial {
     Map<String, ProvenanceMark>? provenance,
   }) : provenance = provenance ?? customProvenance();
 
+  /// «Пусто» для справочных строковых полей (group, cleanClass,
+  /// minParticle, efficiency, process): '' после trim ИЛИ '—'.
+  /// Прочерк ставит не пользователь, а импортёр Excel
+  /// (material_excel.dart) и умолчания конструктора — поэтому правило
+  /// живёт здесь, в модели данных, а не на экране (#120).
+  static bool isBlank(String v) {
+    final t = v.trim();
+    return t.isEmpty || t == '—';
+  }
+
+  /// Группа задана (не пусто по [isBlank]).
+  bool get hasGroup => !isBlank(group);
+
+  /// Класс очистки задан (не пусто по [isBlank]).
+  bool get hasCleanClass => !isBlank(cleanClass);
+
   /// Метки для пользовательской записи: значения введены вручную,
   /// до подтверждения — «предварительное значение».
   static Map<String, ProvenanceMark> customProvenance() => {
