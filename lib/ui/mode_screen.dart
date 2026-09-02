@@ -254,20 +254,15 @@ class _ModeScreenState extends State<ModeScreen>
 
   /// Подпись пункта списка материалов (#115): группа, плотность,
   /// класс очистки. Собирается из непустых кусков — без висящих
-  /// разделителей. «Пусто» — это '' после trim ИЛИ '—': Excel-импортёр
-  /// пишет прочерк (material_excel.dart), карточка из .fcards или
-  /// ручной ввод может дать пустую строку. Плотность есть всегда
-  /// (required в конструкторе и в импорте).
+  /// разделителей. «Пусто» — по правилу модели (#120,
+  /// [FilterMaterial.isBlank]): прочерк ставит Excel-импортёр,
+  /// карточка из .fcards или ручной ввод может дать пустую строку.
+  /// Плотность есть всегда (required в конструкторе и в импорте).
   static String _materialSubtitle(FilterMaterial item) {
-    bool blank(String s) {
-      final v = s.trim();
-      return v.isEmpty || v == '—';
-    }
-
     return [
-      if (!blank(item.group)) item.group.trim(),
+      if (item.hasGroup) item.group.trim(),
       'ρ = ${_toText(item.density)} г/м²',
-      if (!blank(item.cleanClass)) 'класс ${item.cleanClass.trim()}',
+      if (item.hasCleanClass) 'класс ${item.cleanClass.trim()}',
     ].join(' · ');
   }
 
@@ -1471,7 +1466,7 @@ class _ModeScreenState extends State<ModeScreen>
             padding: const EdgeInsets.symmetric(vertical: 6),
             child: Text(
               [
-                m.group,
+                if (m.hasGroup) m.group.trim(),
                 'P = ${_toText(m.perm)} л/(м²·с)',
                 if (m.tMax != null) 't до ${_toText(m.tMax!)} °C',
                 if (m.chemResistant != null)
