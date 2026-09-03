@@ -304,10 +304,15 @@ Future<int> applyMaterialsExcelImport(
       return 0;
     case MaterialImportMode.replace:
       final removed = preview.removedOnReplace;
+      // Полная замена справочника — заявление «справочник теперь мой».
+      // examples: [] и examplesRemoved: true — примеры не возвращаются
+      // ни при каком обновлении (#116, ревью #125).
       await catalog.importJson(jsonEncode({
         'baseVersion': catalog.baseVersion,
         'items': [for (final m in preview.items) m.toJson()],
         'hidden': <String>[],
+        'examples': <String>[],
+        'examplesRemoved': true,
       }));
       return removed;
   }

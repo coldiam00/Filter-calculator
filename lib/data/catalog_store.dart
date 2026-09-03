@@ -368,7 +368,14 @@ class CatalogStore<T> extends ChangeNotifier {
   /// 2. Пользовательские правки (не в [_examples]) не затираются.
   /// 3. Новые заводские записи добавляются, если имя СВОБОДНО.
   /// 4. Исчезнувшие из заводского набора примеры удаляются.
+  /// 5. При [_examplesRemoved] примеры не добавляются вовсе —
+  ///    «примеров здесь больше нет» (#116, ревью #125).
   void _mergeFactory(List<dynamic> factoryItems) {
+    if (_examplesRemoved) {
+      // Пользователь заявил «примеров здесь больше нет» — не добавляем
+      // ничего из заводского набора.
+      return;
+    }
     final factoryKeys = <String>{
       for (final e in factoryItems)
         normalizeEntryName(
@@ -536,16 +543,18 @@ class CatalogStore<T> extends ChangeNotifier {
       ..clear()
       ..addAll((doc['hidden'] as List<dynamic>? ?? []).cast<String>());
     _baseVersion = doc['baseVersion'] as int? ?? _baseVersion;
-    // Примеры: если ключ есть — берём из файла, если нет — старый
-    // формат, примеры определятся миграцией при следующей загрузке.
-    if (doc.containsKey('examples')) {
-      _examples
-        ..clear()
-        ..addAll((doc['examples'] as List<dynamic>).cast<String>());
+    // Примеры: заполняем ВСЕГДА. Нет ключа значит пусто, а не
+    // «оставить как было» — рассинхрон _items и _examples не должен
+    // быть достижим в принципе (#116, ревью #125).
+    _examples
+      ..clear()
+      ..addAll(
+          (doc['examples'] as List<dynamic>? ?? []).cast<String>());
+    // Флаг «примеров здесь больше нет» — переживает импорт,
+    // но если ключ есть — берём из файла.
+    if (doc.containsKey('examplesRemoved')) {
+      _examplesRemoved = doc['examplesRemoved'] as bool;
     }
-    // Флаг «примеров здесь больше нет» — переживает импорт.
-    _examplesRemoved =
-        doc['examplesRemoved'] as bool? ?? _examplesRemoved;
     await _save();
   }
 
