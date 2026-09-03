@@ -49,40 +49,43 @@ void main() {
   });
 
   group('редактирование заводской записи', () {
-    test('правка помечает запись изменённой, asset не тронут', () async {
+    test('пример read-only: update() бросает ArgumentError, asset не тронут',
+        () async {
       final dir = tempDir();
       final assetBefore = File(factoryAssetPath).readAsStringSync();
       final store = makeStore(dir);
       await store.load();
 
-      final edited = m704()..perm = 300;
-      await store.update('М704', edited);
-
-      expect(store.isModified('М704'), isTrue);
-      expect(store.find('М704')!.perm, 300);
+      // Variant A: раньше update('М704') правил запись и ставил isModified.
+      // По #116 пример нельзя редактировать — update() бросает ArgumentError.
+      expect(() => store.update('М704', m704()..perm = 300),
+          throwsArgumentError);
+      // Значение не изменилось.
+      expect(store.find('М704')!.perm, 215);
       // Заводской asset не изменился.
       expect(File(factoryAssetPath).readAsStringSync(), assetBefore);
-
-      // Правка переживает перезагрузку рабочего файла.
-      final store2 = makeStore(dir);
-      await store2.load();
-      expect(store2.find('М704')!.perm, 300);
-      expect(store2.isModified('М704'), isTrue);
     });
 
-    test('сброс к заводскому возвращает исходные значения', () async {
+    test('сброс правленой пользовательской записи с заводским именем '
+        'возвращает каноническое значение и метку примера', () async {
       final dir = tempDir();
       final store = makeStore(dir);
       await store.load();
 
-      final edited = m704()
+      // Variant A: раньше update('М704') правил пример напрямую.
+      // По #116 правка = вытеснение: remove + add → пользовательская запись.
+      await store.remove('М704');
+      await store.add(m704()
         ..perm = 300
-        ..density = 999;
-      await store.update('М704', edited);
+        ..density = 999);
+      expect(store.isExample('М704'), isFalse);
       expect(store.isModified('М704'), isTrue);
 
+      // resetToFactory: имя есть в заводском наборе → каноническое значение
+      // И возврат метки примера (#116: «обратная операция к Создать копию»).
       await store.resetToFactory('М704');
       expect(store.isModified('М704'), isFalse);
+      expect(store.isExample('М704'), isTrue);
       expect(store.find('М704')!.perm, 215);
       expect(store.find('М704')!.density, 180);
     });
@@ -181,9 +184,12 @@ void main() {
       final dir = tempDir();
       final store = makeStore(dir);
       await store.load();
-      // Немного «жизни»: правка, скрытие, пользовательская запись.
-      await store.update('М704', m704()..perm = 300);
-      await store.remove('М706'); // builtin → скрыть
+      // Немного «жизни»: правка (вытеснение), скрытие, пользовательская запись.
+      // Variant A: раньше update('М704') правил пример напрямую.
+      // По #116 пример read-only → правка = вытеснение (remove + add).
+      await store.remove('М704');
+      await store.add(m704()..perm = 300);
+      await store.remove('М706'); // example → вытеснить (удалить из _items)
       await store.add(FilterMaterial(
           name: 'Свой', group: '—', density: 200, t: 0.5, perm: 100));
       final exported = store.exportJson();
@@ -198,21 +204,28 @@ void main() {
       expect(b['items'], a['items']);
       expect((b['hidden'] as List).toSet(), (a['hidden'] as List).toSet());
       expect(store2.isModified('М704'), isTrue);
+      // Variant A: раньше isHidden('М706') был true (builtin скрывался).
+      // По #116 example при remove() вытесняется из _items и помечается
+      // в _hidden — запись удалена из списка, но имя занято (hidden).
       expect(store2.isHidden('М706'), isTrue);
+      expect(store2.find('М706'), isNull);
       expect(store2.find('Свой'), isNotNull);
     });
   });
 
   group('обновление приложения (baseVersion)', () {
-    test('новые заводские записи подхватываются, правки не затираются',
-        () async {
+    test('новые заводские записи подхватываются, правки не затираются, '
+        'нетронутые примеры обновляются до канона', () async {
       final dir = tempDir();
       final store = makeStore(dir);
       await store.load();
-      await store.update('М706', m704()
+      // Variant A: раньше update('М706') правил пример напрямую.
+      // По #116 правка = вытеснение: remove + add → пользовательская запись.
+      await store.remove('М706');
+      await store.add(m704()
         ..name = 'М706'
         ..perm = 500); // правка пользователя
-      await store.remove('М709'); // скрытие пользователя
+      await store.remove('М709'); // пример → вытеснен (удалён из _items)
 
       // «Обновление»: заводской слой версии 2 — изменён М704 и добавлен новый.
       final factoryV2 =
@@ -232,13 +245,20 @@ void main() {
       expect(store2.baseVersion, 2);
       // Новая запись появилась.
       expect(store2.find('НовыйЗаводской'), isNotNull);
-      expect(store2.items, hasLength(18)); // 19 − 1 скрытый
+      // Variant A: было hasLength(18) = 19 − 1 скрытый.
+      // По #116 вытесненный пример помечается в _hidden и не воскресает
+      // при обновлении: 18 − М709 (вытеснен, скрыт) + НовыйЗаводской = 18.
+      expect(store2.items, hasLength(18));
       // Правка пользователя не затёрта.
       expect(store2.find('М706')!.perm, 500);
       expect(store2.isModified('М706'), isTrue);
-      // Изменение заводского М704 НЕ подтягивается автоматически.
-      expect(store2.find('М704')!.perm, 215);
-      // Скрытая пользователем запись не воскресает.
+      // Variant A: было expect(perm, 215) — «изменение заводского М704 НЕ
+      // подтягивается автоматически». По #116 нетронутый пример ОБЯЗАН стать
+      // 999 — исправления справочника доезжают до пользователя (главный
+      // выигрыш задачи).
+      expect(store2.find('М704')!.perm, 999);
+      // Вытесненный пример не воскресает при обновлении.
+      expect(store2.find('М709'), isNull);
       expect(store2.isHidden('М709'), isTrue);
     });
   });
@@ -271,7 +291,12 @@ void main() {
       final dir = tempDir();
       final store = makeStore(dir);
       await store.load();
-      await store.update('М704', m704()..perm = 300); // форсировать save
+      // Variant A: раньше update('М704') форсировал save.
+      // По #116 пример read-only — save форсируем добавлением/удалением
+      // пользовательской записи.
+      await store.add(FilterMaterial(
+          name: 'Временный', group: '—', density: 200, t: 0.5, perm: 100));
+      await store.remove('Временный');
 
       final store2 = makeStore(dir);
       await store2.load();
@@ -332,7 +357,10 @@ void main() {
       expect(r1.mediaMass, closeTo(1.78433262026065, 1e-9));
 
       // Правка справочника не влияет на расчёт из снимка.
-      await store.update('М704', m704()
+      // Variant A: раньше update('М704') правил пример напрямую.
+      // По #116 правка = вытеснение: remove + add → пользовательская запись.
+      await store.remove('М704');
+      await store.add(m704()
         ..perm = 300
         ..density = 999);
       final r2 = FilterCalculator.calculate(inputsFromSnapshot(snapshot));

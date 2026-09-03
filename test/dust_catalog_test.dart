@@ -186,10 +186,13 @@ void main() {
       final store = makeStore(dir);
       await store.load();
 
-      // Правка builtin помечает изменённой, asset не тронут.
+      // Variant A: раньше update() правил заводскую запись напрямую.
+      // По #116 заводская запись-пример read-only → правка = вытеснение:
+      // remove + add → пользовательская запись, asset не тронут.
       final assetBefore = File(factoryAssetPath).readAsStringSync();
-      final edited = store.find('Порошковая окраска')!.copy()..vNorm = 0.9;
-      await store.update('Порошковая окраска', edited);
+      await store.remove('Порошковая окраска');
+      await store.add(
+          DustType(name: 'Порошковая окраска', character: '—', vNorm: 0.9));
       expect(store.isModified('Порошковая окраска'), isTrue);
       expect(File(factoryAssetPath).readAsStringSync(), assetBefore);
 
@@ -199,7 +202,7 @@ void main() {
       expect(store2.find('Порошковая окраска')!.vNorm, closeTo(0.9, eps));
       expect(store2.isModified('Порошковая окраска'), isTrue);
 
-      // Сброс к заводскому.
+      // Сброс к заводскому: имя в заводском наборе → канон + метка примера.
       await store2.resetToFactory('Порошковая окраска');
       expect(store2.find('Порошковая окраска')!.vNorm, closeTo(1.0, eps));
       expect(store2.isModified('Порошковая окраска'), isFalse);
@@ -209,6 +212,9 @@ void main() {
       await store2.remove('Своя пыль');
       expect(store2.find('Своя пыль'), isNull);
       await store2.remove('Сажа / уголь / возгоны');
+      // Variant A: раньше isHidden был true (builtin скрывался).
+      // По #116 example при remove() вытесняется из _items и помечается
+      // в _hidden — find() возвращает null.
       expect(store2.isHidden('Сажа / уголь / возгоны'), isTrue);
       expect(store2.items, hasLength(12));
 
@@ -230,8 +236,11 @@ void main() {
       final dir = tempDir();
       final store = makeStore(dir);
       await store.load();
-      await store.update('Ручная сварка',
-          store.find('Ручная сварка')!.copy()..vNorm = 0.65);
+      // Variant A: раньше update() правил заводскую запись напрямую.
+      // По #116 пример read-only → правка = вытеснение (remove + add).
+      await store.remove('Ручная сварка');
+      await store.add(
+          DustType(name: 'Ручная сварка', character: '—', vNorm: 0.65));
       await store.remove('Зерно / мука / пищевая');
       final exported = store.exportJson();
 
