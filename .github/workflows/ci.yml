@@ -12,6 +12,34 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # ПЕРВЫМ, до всего, что может тронуть файлы: защитные строки .gitignore
+      # прикрывают ключ подписи релиза. Ключ Play Store НЕ отзывается и НЕ
+      # меняется — попадание в репозиторий необратимо и не лечится ревью
+      # постфактум. Сравнение по ТОЧНОМУ совпадению строки целиком
+      # (grep -qxF), НЕ по вхождению: закомментированная строка "# keystore/"
+      # защитой не считается и обязана уронить job.
+      - name: Guard .gitignore signing-key rules
+        run: |
+          required=(
+            'keystore/'
+            'android/key.properties'
+            '**/*.jks'
+            'keystore-backup*'
+            '*.p12'
+            '*.keystore'
+          )
+          missing=0
+          for line in "${required[@]}"; do
+            if ! grep -qxF -- "$line" .gitignore; then
+              echo "::error file=.gitignore::Защитная строка отсутствует в .gitignore: '$line'. Без неё первый же 'git add -A' закоммитит ключ подписи приложения; ключ Play Store не отзывается — попадание в репозиторий необратимо."
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "FAIL: .gitignore не защищает ключ подписи релиза. Восстановите блок «Подпись релиза — НЕ коммитить» перед продолжением сборки."
+            exit 1
+          fi
+          echo "OK: все защитные строки .gitignore на месте."
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: "3.47.0"
