@@ -48,7 +48,6 @@ app.*.map.json
 .widget_preview/
 
 # Подпись релиза — НЕ коммитить
-keystore/
 android/key.properties
 **/*.jks
 keystore-backup*
