@@ -441,6 +441,9 @@ void main() {
           .join(' ');
       expect(text, contains('Обязательные колонки'));
       expect(text, contains('Да / Нет / —'));
+      expect(text, contains('Жёсткие диапазоны'));
+      expect(text, contains('H_max 0–500'));
+      expect(text, contains('Типичные значения'));
       expect(text, contains('H_max 20–80'));
       // Одна заполненная строка-пример.
       expect(text, contains('Пример полотна'));
