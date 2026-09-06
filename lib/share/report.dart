@@ -29,6 +29,14 @@ class ReportBuilder {
   /// Условия расчёта (#29): материал, пыль/режим, ΔP₀, температура, среда,
   /// типоразмер и использованная константа C.
   final MaterialSnapshot? material;
+
+  /// Материал расчёта — заводской пример (демонстрационные данные).
+  /// Признак вычисляется там, где справочник доступен (mode_screen.dart),
+  /// и передаётся отдельным полем: сам [ReportBuilder] справочника не видит,
+  /// а формат [MaterialSnapshot] (карточки, .fcards) менять нельзя (#116).
+  /// true — в сводку и PDF добавляется строка о демонстрационных данных.
+  final bool demoMaterial;
+
   final String? dustTypeName;
   final WorkMode? workMode;
   final double? dpAllowed;
@@ -50,6 +58,7 @@ class ReportBuilder {
     required this.values,
     required this.result,
     this.material,
+    this.demoMaterial = false,
     this.dustTypeName,
     this.workMode,
     this.dpAllowed,
@@ -61,6 +70,11 @@ class ReportBuilder {
   });
 
   static final _dateFmt = DateFormat('dd.MM.yyyy HH:mm');
+
+  /// Строка о демонстрационных данных материала (#116, часть 2): единый
+  /// источник для текстовой сводки и PDF, чтобы они не разошлись.
+  static const _demoDataLine = 'Расчёт выполнен на демонстрационных данных '
+      'материала, поставляемых с приложением как пример.';
 
   /// Отступ под каждым снимком раздела «Фотографии изделия» (#96).
   /// Единственный источник значения: используется и в [_pdfPhoto], и
@@ -130,6 +144,9 @@ class ReportBuilder {
     }
     for (final row in _conditionRows()) {
       b.writeln('  ${row.$1}: ${row.$2}');
+    }
+    if (demoMaterial) {
+      b.writeln('  $_demoDataLine');
     }
     b.writeln();
     // #99: ошибки не отменяют блок результата — как в PDF с #92,
@@ -254,6 +271,11 @@ class ReportBuilder {
                       for (final row in _conditionRows()) [row.$1, row.$2],
                     ],
                   ),
+                  if (demoMaterial) ...[
+                    pw.SizedBox(height: 4),
+                    pw.Text(_demoDataLine,
+                        style: pw.TextStyle(font: font, fontSize: 9)),
+                  ],
                 ]),
             pw.SizedBox(height: 16),
             // #92: ошибки не отменяют остальное — блок ошибок, затем

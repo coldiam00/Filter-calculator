@@ -93,7 +93,7 @@ void main() {
   });
 
   group('#116 регрессия: replace → factory update → примеры возвращаются', () {
-    test('exportJson включает все записи, включая скрытые (примеры)', () async {
+    test('remove() примера: вытеснен из items и помечен в hidden', () async {
       final dir = tempDir();
       final store = makeStore(dir);
       await store.load();
@@ -170,7 +170,9 @@ void main() {
       expect(changed, isTrue);
       expect(store.examplesRemoved, isTrue);
       expect(store.isExample('М704'), isFalse);
-      expect(store.isHidden('М704'), isFalse);
+      // Поправка 6.4 (ревью #125): removeAllExamples оставляет имя в _hidden
+      // надгробием — как remove() для одиночного примера.
+      expect(store.isHidden('М704'), isTrue);
       expect(store.find('М704'), isNull);
 
       final exported = jsonDecode(store.exportJson()) as Map<String, dynamic>;
@@ -203,6 +205,147 @@ void main() {
               'examplesRemoved, а не _hidden: обновление не возвращает примеры');
       expect(store2.examplesRemoved, isTrue);
       expect(store2.items, isEmpty);
+    });
+  });
+
+  group('#116 ч.2: хвосты ревью', () {
+    test('exportJson содержит ВСЕ записи, включая примеры — фильтр не протёк',
+        () async {
+      final dir = tempDir();
+      final store = makeStore(dir);
+      await store.load();
+      // exportJson — сериализатор рабочего файла (им пишет _saveNow): примеры
+      // в нём ОБЯЗАНЫ быть, иначе первое же сохранение уничтожит базу.
+      final exported = jsonDecode(store.exportJson()) as Map<String, dynamic>;
+      final names = (exported['items'] as List<dynamic>)
+          .map((e) => (e as Map<String, dynamic>)['name'] as String)
+          .toSet();
+      expect(names, contains('М704'));
+
+      // И рабочий файл на диске (первый запуск уже сохранил) содержит примеры.
+      final doc = jsonDecode(File('${dir.path}/materials.json')
+          .readAsStringSync()) as Map<String, dynamic>;
+      final fileNames = (doc['items'] as List<dynamic>)
+          .map((e) => (e as Map<String, dynamic>)['name'] as String)
+          .toSet();
+      expect(fileNames, contains('М704'));
+      expect((doc['examples'] as List<dynamic>), contains('м704'));
+    });
+
+    test('removeAllExamples на пустом наборе: false и файл не переписан',
+        () async {
+      final dir = tempDir();
+      var writes = 0;
+      final store = CatalogStore<FilterMaterial>(
+        factoryLoader: () async => File(factoryAssetPath).readAsStringSync(),
+        workingFileLoader: () async => File('${dir.path}/materials.json'),
+        fromJson: FilterMaterial.fromJson,
+        toJson: (m) => m.toJson(),
+        nameOf: (m) => m.name,
+        writer: (f, contents) async {
+          writes++;
+        },
+      );
+      await store.load();
+      final writesAfterLoad = writes; // первый запуск — одна запись
+      expect(writesAfterLoad, 1);
+
+      final changed = await store.removeAllExamples();
+      expect(changed, isTrue);
+      expect(writes, writesAfterLoad + 1);
+
+      // Повторный вызов на пустом наборе: false и БЕЗ перезаписи файла —
+      // возврат и побочный эффект согласованы.
+      final changed2 = await store.removeAllExamples();
+      expect(changed2, isFalse);
+      expect(writes, writesAfterLoad + 1,
+          reason: 'пустой набор не ставит флаг и не переписывает файл');
+    });
+
+    test('удалить все примеры → resetToFactory(М704) → обновление: '
+        'ровно один М704, остальные 17 не вернулись', () async {
+      final dir = tempDir();
+      final store = makeStore(dir);
+      await store.load();
+      await store.removeAllExamples();
+      expect(store.examplesRemoved, isTrue);
+      expect(store.find('М704'), isNull);
+
+      // Человек явным действием вернул заводской образец: флаг снят,
+      // надгробие М704 убрано (_hidden.remove), остальные 17 имён остались
+      // надгробиями.
+      await store.resetToFactory('М704');
+      expect(store.examplesRemoved, isFalse);
+      expect(store.isExample('М704'), isTrue);
+      expect(store.find('М704'), isNotNull);
+
+      // Обновление заводской версии: надгробия блокируют возврат 17 имён,
+      // вернуться должен только явно возвращённый М704.
+      final v2 = jsonDecode(File(factoryAssetPath).readAsStringSync())
+          as Map<String, dynamic>;
+      v2['version'] = 2;
+      final store2 = makeStore(dir, factoryJson: jsonEncode(v2));
+      await store2.load();
+
+      expect(store2.items.map((m) => m.name).toList(), ['М704'],
+          reason: 'после «удалить все примеры» + явного возврата М704 '
+              'при обновлении вернуться должен ровно один М704');
+      expect(store2.find('М704'), isNotNull);
+    });
+  });
+
+  group('#116 ч.2: экспорт для обмена и импорт «заменить»', () {
+    test('exportJsonForShare: свои записи остаются, примеры уходят, '
+        'флаг и пустой examples', () async {
+      final dir = tempDir();
+      final store = makeStore(dir);
+      await store.load();
+      await store.add(FilterMaterial(
+          name: 'Свой', group: '—', density: 200, t: 0.5, perm: 100));
+
+      final doc = jsonDecode(store.exportJsonForShare()) as Map<String, dynamic>;
+      final names = (doc['items'] as List<dynamic>)
+          .map((e) => (e as Map<String, dynamic>)['name'] as String)
+          .toSet();
+      expect(names, {'Свой'});
+      expect(doc['examples'], isEmpty);
+      expect(doc['examplesRemoved'], isTrue);
+
+      // Полный exportJson при этом сохраняет примеры.
+      final full = jsonDecode(store.exportJson()) as Map<String, dynamic>;
+      final fullNames = (full['items'] as List<dynamic>)
+          .map((e) => (e as Map<String, dynamic>)['name'] as String)
+          .toSet();
+      expect(fullNames, contains('М704'));
+    });
+
+    test('importJson «заменить» без ключей examples ставит флаг и не '
+        'возвращает примеры при обновлении', () async {
+      final dir = tempDir();
+      final store = makeStore(dir);
+      await store.load();
+      expect(store.examplesRemoved, isFalse);
+
+      // Старый формат JSON (нет ни examples, ни examplesRemoved) — то, что
+      // вставляют в «Импорт JSON (заменить полностью)».
+      await store.importJson(jsonEncode({
+        'baseVersion': 1,
+        'items': [
+          FilterMaterial(
+                  name: 'Чужой', group: '—', density: 200, t: 0.5, perm: 100)
+              .toJson(),
+        ],
+        'hidden': <String>[],
+      }));
+      expect(store.examplesRemoved, isTrue);
+
+      // Поднятие заводской версии не возвращает примеры.
+      final v2 = jsonDecode(File(factoryAssetPath).readAsStringSync())
+          as Map<String, dynamic>;
+      v2['version'] = 2;
+      final store2 = makeStore(dir, factoryJson: jsonEncode(v2));
+      await store2.load();
+      expect(store2.find('М704'), isNull);
     });
   });
 }

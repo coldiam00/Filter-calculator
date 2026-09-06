@@ -53,7 +53,8 @@ class _DustScreenState extends State<DustScreen> {
   }
 
   Future<void> _export() async {
-    await Share.share(catalog.exportJson(),
+    // Делимся только своими записями (без примеров) — #116, часть 2.
+    await Share.share(catalog.exportJsonForShare(),
         subject: 'Справочник пыли (JSON)');
   }
 
@@ -95,6 +96,34 @@ class _DustScreenState extends State<DustScreen> {
     }
   }
 
+  /// Удалить все примеры: подтверждение с числом, затем снекбар (#116).
+  Future<void> _removeAllExamples() async {
+    final count = catalog.examplesCount;
+    if (count == 0) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Удалить все примеры?'),
+        content: Text('Будет удалено $count примеров. '
+            'Вернуть их через интерфейс нельзя.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Отмена')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Удалить')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await catalog.removeAllExamples();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Удалено $count примеров')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final characters =
@@ -112,12 +141,18 @@ class _DustScreenState extends State<DustScreen> {
                   _export();
                 case 'import':
                   _import();
+                case 'removeExamples':
+                  _removeAllExamples();
               }
             },
             itemBuilder: (ctx) => [
               const PopupMenuItem(value: 'export', child: Text('Экспорт JSON')),
               const PopupMenuItem(
                   value: 'import', child: Text('Импорт JSON (заменить)')),
+              if (catalog.hasExamples)
+                const PopupMenuItem(
+                    value: 'removeExamples',
+                    child: Text('Удалить все примеры')),
             ],
           ),
         ],
@@ -211,6 +246,12 @@ class DustDetailScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: Text(d.name)),
       body: ListView(padding: const EdgeInsets.all(16), children: [
+        if (catalog.isExample(d.name))
+          const Padding(
+            padding: EdgeInsets.only(bottom: 8),
+            child: Text('Пример — только для чтения',
+                style: TextStyle(color: Colors.blueGrey)),
+          ),
         if (catalog.isModified(d.name))
           const Padding(
             padding: EdgeInsets.only(bottom: 8),
@@ -236,13 +277,15 @@ class DustDetailScreen extends StatelessWidget {
         if (d.note != null) _row('Примечание', d.note!),
         const SizedBox(height: 16),
         Wrap(spacing: 8, runSpacing: 8, children: [
-          FilledButton.icon(
-            icon: const Icon(Icons.edit),
-            label: const Text('Редактировать'),
-            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
-              builder: (_) => DustEditScreen(catalog: catalog, existing: d),
-            )),
-          ),
+          if (!catalog.isExample(d.name))
+            FilledButton.icon(
+              icon: const Icon(Icons.edit),
+              label: const Text('Редактировать'),
+              onPressed: () =>
+                  Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => DustEditScreen(catalog: catalog, existing: d),
+              )),
+            ),
           OutlinedButton.icon(
             icon: const Icon(Icons.copy),
             label: const Text('Создать на основе'),
@@ -261,25 +304,33 @@ class DustDetailScreen extends StatelessWidget {
             ),
           OutlinedButton.icon(
             icon: const Icon(Icons.delete_outline, color: Colors.red),
-            label: Text(catalog.isBuiltin(d.name) ? 'Скрыть' : 'Удалить',
+            label: Text(
+                catalog.isExample(d.name)
+                    ? 'Удалить'
+                    : (catalog.isBuiltin(d.name) ? 'Скрыть' : 'Удалить'),
                 style: const TextStyle(color: Colors.red)),
             onPressed: () async {
+              final isExample = catalog.isExample(d.name);
               final builtin = catalog.isBuiltin(d.name);
               final ok = await showDialog<bool>(
                 context: context,
                 builder: (ctx) => AlertDialog(
-                  title:
-                      Text(builtin ? 'Скрыть тип пыли?' : 'Удалить тип пыли?'),
-                  content: Text(builtin
-                      ? 'Заводская запись «${d.name}» будет скрыта.'
-                      : 'Пользовательская запись «${d.name}» будет удалена насовсем.'),
+                  title: Text(isExample || !builtin
+                      ? 'Удалить тип пыли?'
+                      : 'Скрыть тип пыли?'),
+                  content: Text(isExample
+                      ? 'Запись «${d.name}» — пример. Она будет удалена из '
+                          'справочника, вернуть её через интерфейс нельзя.'
+                      : builtin
+                          ? 'Заводская запись «${d.name}» будет скрыта.'
+                          : 'Пользовательская запись «${d.name}» будет удалена насовсем.'),
                   actions: [
                     TextButton(
                         onPressed: () => Navigator.pop(ctx, false),
                         child: const Text('Отмена')),
                     FilledButton(
                         onPressed: () => Navigator.pop(ctx, true),
-                        child: Text(builtin ? 'Скрыть' : 'Удалить')),
+                        child: Text(isExample || !builtin ? 'Удалить' : 'Скрыть')),
                   ],
                 ),
               );
