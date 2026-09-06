@@ -44,11 +44,16 @@ class _AboutScreenState extends State<AboutScreen> {
         const SizedBox(height: 4),
         FutureBuilder<PackageInfo>(
           future: _info,
-          builder: (context, snapshot) => Text(
-            'Версия ${snapshot.data?.version ?? ''} · '
-            'порт Excel «Калькулятор фильтров 4.11»',
-            style: theme.textTheme.bodySmall,
-          ),
+          builder: (context, snapshot) {
+            // Пока PackageInfo не пришёл, печатаем строку без «Версия » —
+            // иначе на первом кадре выходит «Версия  · порт Excel …»
+            // с двойным пробелом (#131).
+            final version = snapshot.data?.version;
+            final text = version == null
+                ? 'порт Excel «Калькулятор фильтров 4.11»'
+                : 'Версия $version · порт Excel «Калькулятор фильтров 4.11»';
+            return Text(text, style: theme.textTheme.bodySmall);
+          },
         ),
         const SizedBox(height: 20),
         _Section(title: 'Что нового в 2.0', items: const [
