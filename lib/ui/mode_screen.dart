@@ -1491,6 +1491,11 @@ class _ModeScreenState extends State<ModeScreen>
                   color: _materialModified ? Colors.amber : Colors.blueGrey),
             ),
           ),
+        // Вертикальный отступ (#131): пока материал не выбран, селектор
+        // и поле толщины стоят вплотную, и плавающая подпись «Толщина
+        // материала (t)» налезает на нижнюю рамку селектора. При выбранном
+        // материале между ними уже есть строка сводки — отступ не нужен.
+        if (m == null) const SizedBox(height: 16),
         _field(thicknessField),
       ],
     );
