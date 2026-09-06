@@ -15,6 +15,7 @@ import 'data/product_card.dart';
 import 'data/settings_store.dart';
 import 'data/size_catalog.dart' show kSizesWorkingFile;
 import 'data/size_photo_store.dart';
+import 'theme.dart';
 import 'ui/about_screen.dart';
 import 'ui/base_screen.dart';
 import 'ui/calc_screen.dart';
@@ -32,25 +33,10 @@ class FilterCalculatorApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const seed = Color(0xFF1565C0); // инженерный синий
     return MaterialApp(
       title: 'Калькулятор фильтров',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: seed,
-          brightness: Brightness.light,
-        ),
-        inputDecorationTheme: const InputDecorationTheme(
-          border: OutlineInputBorder(),
-          filled: true,
-        ),
-        cardTheme: const CardThemeData(
-          elevation: 1,
-          margin: EdgeInsets.zero,
-        ),
-      ),
+      theme: buildAppTheme(Brightness.light),
       home: const HomeScreen(),
     );
   }

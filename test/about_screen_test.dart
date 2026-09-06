@@ -8,6 +8,8 @@
 //
 // п.4 — версия на экране берётся из package_info_plus (единственный
 // источник — pubspec.yaml), а не из жёсткого литерала «2.0.0».
+import 'dart:io';
+
 import 'package:filter_calculator/ui/about_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -21,6 +23,23 @@ void main() {
   // из applicationId (android/app/build.gradle.kts:31).
   const ruStoreUrl =
       'https://www.rustore.ru/catalog/app/com.profilters.filter_calculator';
+
+  // Сторож идентификатора пакета (#131): kRuStoreAppUrl обязан
+  // заканчиваться на applicationId из build.gradle.kts. Значение в тесте
+  // строкой НЕ повторяется — берётся из gradle-файла на диске, иначе тест
+  // тривиально истинный. Ловит ровно ту ошибку (опечатку в имени пакета),
+  // ради которой заведена кнопка «Поделиться программой».
+  test('kRuStoreAppUrl заканчивается на applicationId из build.gradle.kts',
+      () {
+    final gradle = File('android/app/build.gradle.kts').readAsStringSync();
+    final m = RegExp(r'applicationId\s*=\s*"([^"]+)"').firstMatch(gradle);
+    expect(m, isNotNull,
+        reason: 'applicationId не найден в android/app/build.gradle.kts');
+    final applicationId = m!.group(1)!;
+    expect(kRuStoreAppUrl.endsWith(applicationId), isTrue,
+        reason: 'kRuStoreAppUrl обязан заканчиваться на applicationId '
+            '($applicationId) — иначе ссылка в магазине битая');
+  });
 
   setUp(() {
     PackageInfo.setMockInitialValues(

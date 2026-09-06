@@ -4,15 +4,16 @@
 // (tester.getRect, а не «на глаз»). Дополнительно — та же геометрия в
 // тёмной теме и при выбранном материале (там порядок элементов иной).
 //
-// ВАЖНО: тема в харнессе обязана повторять тему приложения
-// (inputDecorationTheme: OutlineInputBorder + filled: true) — без filled:true
+// ВАЖНО: тема в харнессе берётся из buildAppTheme (lib/theme.dart) — того
+// же объекта, что строит приложение, а не копируется. Без filled:true
 // плавающий label при пустом поле не поднимается к рамке, и тест ложно
-// зеленеет на дефолтной теме MaterialApp.
+// зеленеет на дефолтной теме MaterialApp (поймано в #131).
 import 'dart:io';
 
 import 'package:filter_calculator/data/catalog_store.dart';
 import 'package:filter_calculator/data/material.dart' as mat;
 import 'package:filter_calculator/data/param_bus.dart';
+import 'package:filter_calculator/theme.dart';
 import 'package:filter_calculator/ui/fields.dart';
 import 'package:filter_calculator/ui/mode_screen.dart';
 import 'package:flutter/material.dart';
@@ -48,20 +49,8 @@ void main() {
         nameOf: (m) => m.name,
       );
 
-  // Тема приложения (lib/main.dart) в нужной яркости.
-  ThemeData appTheme(Brightness brightness) => ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF1565C0),
-          brightness: brightness,
-        ),
-        inputDecorationTheme: const InputDecorationTheme(
-          border: OutlineInputBorder(),
-          filled: true,
-        ),
-        cardTheme: const CardThemeData(elevation: 1, margin: EdgeInsets.zero),
-      );
-
+  // Тема — из buildAppTheme (lib/theme.dart), того же объекта, что строит
+  // приложение; в харнессе НЕ копируется.
   Future<void> pumpScreen(
     WidgetTester tester, {
     required CatalogStore<mat.FilterMaterial> materials,
@@ -74,7 +63,7 @@ void main() {
     // Загрузка стора — в реальной зоне событий (FakeAsync-ловушка).
     await tester.runAsync(() => materials.load());
     await tester.pumpWidget(MaterialApp(
-      theme: appTheme(brightness),
+      theme: buildAppTheme(brightness),
       home: Scaffold(
         body: ModeScreen(
           mode: kModes.first,
