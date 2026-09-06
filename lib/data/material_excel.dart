@@ -80,8 +80,11 @@ class MaterialExcelPreview {
   /// Сколько записей добавится (имён нет в справочнике).
   final int added;
 
-  /// Сколько записей обновится (имена совпали).
+  /// Сколько записей обновится (имена совпали, пользовательские записи).
   final int updated;
+
+  /// Сколько примеров будет вытеснено (имена совпали, записи-примеры).
+  final int examplesEjected;
 
   /// Сколько существующих записей будет удалено в режиме «заменить».
   final int removedOnReplace;
@@ -92,6 +95,7 @@ class MaterialExcelPreview {
     required this.totalRows,
     required this.added,
     required this.updated,
+    required this.examplesEjected,
     required this.removedOnReplace,
   });
 }
@@ -244,10 +248,14 @@ MaterialExcelPreview parseMaterialsExcel(
     }
   }
 
-  var added = 0, updated = 0;
+  var added = 0, updated = 0, examplesEjected = 0;
   for (final m in items) {
     if (catalog.find(m.name) != null) {
-      updated++;
+      if (catalog.isExample(m.name)) {
+        examplesEjected++;
+      } else {
+        updated++;
+      }
     } else {
       added++;
     }
@@ -263,6 +271,7 @@ MaterialExcelPreview parseMaterialsExcel(
     totalRows: totalRows,
     added: added,
     updated: updated,
+    examplesEjected: examplesEjected,
     removedOnReplace: removedOnReplace,
   );
 }
@@ -278,7 +287,16 @@ Future<int> applyMaterialsExcelImport(
     case MaterialImportMode.merge:
       for (final m in preview.items) {
         if (catalog.find(m.name) != null) {
-          await catalog.update(m.name, m);
+          if (catalog.isExample(m.name)) {
+            // Variant D: пример вытесняется, создаётся пользовательская запись.
+            // Проверка сериализуемости ДО удаления примера — иначе
+            // справочник останется наполовину изменённым.
+            catalog.checkSerializable(m);
+            await catalog.remove(m.name);
+            await catalog.add(m);
+          } else {
+            await catalog.update(m.name, m);
+          }
         } else {
           await catalog.add(m);
         }
@@ -286,10 +304,15 @@ Future<int> applyMaterialsExcelImport(
       return 0;
     case MaterialImportMode.replace:
       final removed = preview.removedOnReplace;
+      // Полная замена справочника — заявление «справочник теперь мой».
+      // examples: [] и examplesRemoved: true — примеры не возвращаются
+      // ни при каком обновлении (#116, ревью #125).
       await catalog.importJson(jsonEncode({
         'baseVersion': catalog.baseVersion,
         'items': [for (final m in preview.items) m.toJson()],
         'hidden': <String>[],
+        'examples': <String>[],
+        'examplesRemoved': true,
       }));
       return removed;
   }

@@ -83,6 +83,14 @@ class CatalogStore<T> extends ChangeNotifier {
   /// Скрытые заводские записи (нормализованные имена).
   final Set<String> _hidden = {};
 
+  /// Заводские примеры (нормализованные имена): подмножество
+  /// [_factoryCanonical]. Определяется побайтовым сравнением
+  /// с канонической записью.
+  final Set<String> _examples = {};
+
+  /// Пользователь явно удалил все примеры (кнопка «удалить все примеры»).
+  bool _examplesRemoved = false;
+
   /// Канонический JSON заводских записей: нормализованное имя → строка.
   /// Основа проверки «запись изменена пользователем».
   final Map<String, String> _factoryCanonical = {};
@@ -155,6 +163,31 @@ class CatalogStore<T> extends ChangeNotifier {
   /// Заводская запись скрыта пользователем.
   bool isHidden(String name) => _hidden.contains(normalizeEntryName(name));
 
+  /// Заводская запись — пример (эталонный образец для копирования).
+  bool isExample(String name) =>
+      _examples.contains(normalizeEntryName(name));
+
+  /// Пользователь явно удалил все примеры в этом справочнике.
+  bool get examplesRemoved => _examplesRemoved;
+
+  /// Удалить все примеры целиком. Записи уходят из [_items], а не
+  /// прячутся в [_hidden] — иначе фильтр экспорта (часть 2 задачи)
+  /// выпустил бы их в Excel. Защиту от возврата примеров при обновлении
+  /// несёт флаг [_examplesRemoved] (его читает [_mergeFactory]).
+  /// Сохранение обязательно: кнопка должна переживать перезапуск (#116).
+  /// Возвращает true, если хотя бы один пример был удалён.
+  Future<bool> removeAllExamples() async {
+    bool changed = false;
+    for (final ex in _examples) {
+      _items.removeWhere((m) => normalizeEntryName(_nameOf(m)) == ex);
+      changed = true;
+    }
+    _examples.clear();
+    _examplesRemoved = true;
+    await _save();
+    return changed;
+  }
+
   /// Запись при загрузке (#106, ревью #112): отказ записи — НЕ битый
   /// файл и не отклонённый load(): данные в памяти прочитаны, поэтому
   /// реакция — saveError с понятным текстом (его покажет снекбар и
@@ -187,13 +220,23 @@ class CatalogStore<T> extends ChangeNotifier {
 
     final file = await _workingFileLoader();
     if (!file.existsSync()) {
-      // Первый запуск: копия заводского справочника.
+      // Первый запуск: копия заводского справочника. Все записи — примеры.
       _items
         ..clear()
         ..addAll((factoryDoc[_factoryItemsKey] as List<dynamic>)
             .map((e) => _fromJson(e as Map<String, dynamic>)));
       _hidden.clear();
       _baseVersion = _factoryVersion;
+      _examplesRemoved = false;
+      // Все записи — примеры (побайтовое совпадение с каноном).
+      _examples.clear();
+      for (final entry in _factoryCanonical.entries) {
+        final name = entry.key;
+        final item = find(name);
+        if (item != null && jsonEncode(_toJson(item)) == entry.value) {
+          _examples.add(name);
+        }
+      }
       await _trySaveOnLoad('Стартовая база собрана из заводских данных, '
           'но записать рабочий файл не удалось');
     } else {
@@ -202,7 +245,7 @@ class CatalogStore<T> extends ChangeNotifier {
       // ожидаем; осмысленная реакция — заводской слой + loadError для UI.
       // Файл при этом не перезаписывается: _save() в этой ветке не
       // вызывается, содержимое сохраняется для ручного восстановления.
-      Map<String, dynamic> doc;
+      Map<String, dynamic>? doc;
       List<dynamic>? rawItems;
       try {
         doc = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
@@ -251,6 +294,44 @@ class CatalogStore<T> extends ChangeNotifier {
             'удалось. Идентификаторы карточек будут выданы заново при '
             'следующем запуске');
       }
+      // После заполнения _items определить примеры.
+      // #116 миграция: старый рабочий файл без ключа 'examples' →
+      // определить примеры побайтовым сравнением с _factoryCanonical,
+      // записать список и пересохранить рабочий файл (один раз).
+      // Новый формат: 'examples' хранится в рабочем файле, читается
+      // напрямую.
+      if (doc == null) {
+        // Битый файл — примеры не определены, заводской слой показан.
+        _examples.clear();
+        _examplesRemoved = false;
+      } else if (!doc.containsKey('examples')) {
+        // Миграция: метку получают только записи, побайтно совпадающие
+        // с заводским эталоном. Ноль меток = примеров здесь нет.
+        _examples.clear();
+        for (final entry in _factoryCanonical.entries) {
+          final name = entry.key;
+          final item = find(name);
+          if (item != null && jsonEncode(_toJson(item)) == entry.value) {
+            _examples.add(name);
+          }
+        }
+        // Ноль меток при миграции → флаг «примеров здесь больше нет».
+        if (_examples.isEmpty && !_examplesRemoved) {
+          _examplesRemoved = true;
+        }
+        // Сохранить миграцию только если factory не пуст (материалы, пыль).
+        // Для пустого factory (карточки) миграция не нужна.
+        if (_factoryCanonical.isNotEmpty) {
+          await _trySaveOnLoad('Миграция формата примеров выполнена, '
+              'но записать рабочий файл не удалось');
+        }
+      } else {
+        // Новый формат: читаем примеры из файла.
+        _examples
+          ..clear()
+          ..addAll((doc['examples'] as List<dynamic>).cast<String>());
+        _examplesRemoved = doc['examplesRemoved'] as bool? ?? false;
+      }
       if (_loadError == null &&
           _saveError == null && // ревью #112: писать всё равно некуда —
           // подхват заводских откладывается до следующего запуска
@@ -281,19 +362,62 @@ class CatalogStore<T> extends ChangeNotifier {
     }
   }
 
-  /// Подхват НОВЫХ заводских записей при обновлении приложения.
-  /// Существующие записи (в т.ч. правленые) и скрытия не трогаем.
+  /// Подхват новых заводских записей при обновлении приложения (#116).
+  ///
+  /// 1. Нетронутый пример (есть в [_examples]) обновляется до нового
+  ///    канонического значения — исправления справочника доезжают
+  ///    до пользователя.
+  /// 2. Пользовательские правки (не в [_examples]) не затираются.
+  /// 3. Новые заводские записи добавляются, если имя СВОБОДНО.
+  /// 4. Исчезнувшие из заводского набора примеры удаляются.
+  /// 5. При [_examplesRemoved] примеры не добавляются вовсе —
+  ///    «примеров здесь больше нет» (#116, ревью #125).
   void _mergeFactory(List<dynamic> factoryItems) {
+    if (_examplesRemoved) {
+      // Пользователь заявил «примеров здесь больше нет» — не добавляем
+      // ничего из заводского набора.
+      return;
+    }
+    final factoryKeys = <String>{
+      for (final e in factoryItems)
+        normalizeEntryName(
+            _nameOf(_fromJson(e as Map<String, dynamic>))),
+    };
+    // 1. Удалить примеры, исчезнувшие из заводского набора.
+    final removedExamples = _examples
+        .where((key) => !factoryKeys.contains(key))
+        .toList();
+    for (final key in removedExamples) {
+      _items.removeWhere(
+          (m) => normalizeEntryName(_nameOf(m)) == key);
+      _examples.remove(key);
+      _hidden.remove(key);
+    }
+    // 2. Добавить новые, обновить нетронутые примеры.
     final known = <String>{
       for (final m in _items) normalizeEntryName(_nameOf(m)),
     };
     for (final e in factoryItems) {
       final item = _fromJson(e as Map<String, dynamic>);
       final key = normalizeEntryName(_nameOf(item));
-      if (!known.contains(key) && !_hidden.contains(key)) {
-        _items.add(item);
-        known.add(key);
+      if (!known.contains(key)) {
+        // Новая запись или восстановленный пример.
+        if (!_hidden.contains(key)) {
+          _items.add(item);
+          _examples.add(key);
+          known.add(key);
+        }
+        continue;
       }
+      if (_examples.contains(key)) {
+        // Нетронутый пример — обновить до нового канона.
+        final index = _items
+            .indexWhere((m) => normalizeEntryName(_nameOf(m)) == key);
+        if (index >= 0) {
+          _items[index] = item;
+        }
+      }
+      // Пользовательская запись (не в _examples) — не трогаем.
     }
   }
 
@@ -301,7 +425,8 @@ class CatalogStore<T> extends ChangeNotifier {
   /// (напр. с NaN — jsonEncode бросает), отклоняется ДО мутации
   /// [_items]. Иначе `_save()` падает уже после вставки, и справочник
   /// невозможно сохранить вовсе — это порча данных, а не просто отказ.
-  void _checkSerializable(T item) {
+  /// Публичный: вызывается из Excel-импорта ДО вытеснения примера.
+  void checkSerializable(T item) {
     try {
       jsonEncode(_toJson(item));
     } catch (e) {
@@ -319,7 +444,7 @@ class CatalogStore<T> extends ChangeNotifier {
     if (nameExists(key)) {
       throw ArgumentError('Запись с таким именем уже есть');
     }
-    _checkSerializable(item);
+    checkSerializable(item);
     _items.add(item);
     _hidden.remove(key);
     await _save();
@@ -327,8 +452,12 @@ class CatalogStore<T> extends ChangeNotifier {
 
   /// Заменить запись [name] на [item] (любую, включая заводскую).
   /// Переименование допустимо — новое имя проверяется на дубль.
+  /// Примеры (эталонные образцы) не редактируются: update бросает.
   Future<void> update(String name, T item) async {
     final oldKey = normalizeEntryName(name);
+    if (isExample(oldKey)) {
+      throw ArgumentError('Пример нельзя редактировать: $name');
+    }
     final newKey = normalizeEntryName(_nameOf(item));
     final index =
         _items.indexWhere((m) => normalizeEntryName(_nameOf(m)) == oldKey);
@@ -338,16 +467,26 @@ class CatalogStore<T> extends ChangeNotifier {
     if (nameExists(newKey, except: name)) {
       throw ArgumentError('Запись с таким именем уже есть');
     }
-    _checkSerializable(item);
+    checkSerializable(item);
     _items[index] = item;
     if (oldKey != newKey) _hidden.remove(oldKey);
     await _save();
   }
 
-  /// Удалить: пользовательская запись — насовсем, заводская — скрыть.
+  /// Удалить: пример — из справочника целиком (вытеснение),
+  /// пользовательская запись — насовсем, заводская (не пример) — скрыть.
+  /// Вытесненный пример помечается в _hidden, чтобы обновление
+  /// заводского слоя не воскрешало его (#116).
   Future<void> remove(String name) async {
     final key = normalizeEntryName(name);
-    if (isBuiltin(name)) {
+    if (isExample(name)) {
+      // Вытеснение примера: удаляем из _items, помечаем в _hidden,
+      // чтобы _mergeFactory не вернул его при обновлении.
+      _items.removeWhere((m) => normalizeEntryName(_nameOf(m)) == key);
+      _examples.remove(key);
+      _hidden.add(key);
+    } else if (isBuiltin(name)) {
+      // Заводская, но не пример — скрыть.
       _hidden.add(key);
     } else {
       _items.removeWhere((m) => normalizeEntryName(_nameOf(m)) == key);
@@ -355,8 +494,10 @@ class CatalogStore<T> extends ChangeNotifier {
     await _save();
   }
 
-  /// Сбросить заводскую запись к исходным значениям (и раскрыть,
-  /// если была скрыта). Для пользовательской записи — ошибка.
+  /// Сбросить к заводскому значению (и раскрыть, если была скрыта).
+  /// Если имя есть в заводском наборе — заменить каноническим и вернуть
+  /// метку примера (если значение совпадает с каноническим).
+  /// Если имени в заводском наборе нет — ошибка, как раньше.
   Future<void> resetToFactory(String name) async {
     final key = normalizeEntryName(name);
     final canonical = _factoryCanonical[key];
@@ -373,17 +514,25 @@ class CatalogStore<T> extends ChangeNotifier {
       _items.add(factoryItem);
     }
     _hidden.remove(key);
+    // Вернуть метку примера: значение совпадает с каноническим.
+    _examples.add(key);
     await _save();
   }
 
   /// Экспорт всего справочника в JSON (формат рабочего файла).
+  /// Включает хранимую метку examples (#116) и флаг examplesRemoved.
   String exportJson() => jsonEncode({
         'baseVersion': _baseVersion,
         'items': _items.map(_toJson).toList(),
         'hidden': _hidden.toList(),
+        'examples': _examples.toList(),
+        'examplesRemoved': _examplesRemoved,
       });
 
   /// Импорт «заменить полностью»: рабочий слой становится копией [json].
+  /// Сохраняет [_examplesRemoved] (флаг удаления примеров).
+  /// [_examples] читается из JSON (новый формат #116) или определяется
+  /// миграцией при следующей загрузке (старый формат).
   Future<void> importJson(String json) async {
     final doc = jsonDecode(json) as Map<String, dynamic>;
     final items = (doc['items'] as List<dynamic>)
@@ -396,6 +545,18 @@ class CatalogStore<T> extends ChangeNotifier {
       ..clear()
       ..addAll((doc['hidden'] as List<dynamic>? ?? []).cast<String>());
     _baseVersion = doc['baseVersion'] as int? ?? _baseVersion;
+    // Примеры: заполняем ВСЕГДА. Нет ключа значит пусто, а не
+    // «оставить как было» — рассинхрон _items и _examples не должен
+    // быть достижим в принципе (#116, ревью #125).
+    _examples
+      ..clear()
+      ..addAll(
+          (doc['examples'] as List<dynamic>? ?? []).cast<String>());
+    // Флаг «примеров здесь больше нет» — переживает импорт,
+    // но если ключ есть — берём из файла.
+    if (doc.containsKey('examplesRemoved')) {
+      _examplesRemoved = doc['examplesRemoved'] as bool;
+    }
     await _save();
   }
 

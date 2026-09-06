@@ -116,11 +116,16 @@ void main() {
       final dir = tempDir();
       final store = makeStore(dir);
       await store.load();
-      // Правка заводской записи + пользовательская запись + скрытие.
-      final edited = store.find('М704')!
-        ..perm = 300
-        ..note = 'правка';
-      await store.update('М704', edited);
+      // Variant A: раньше update('М704') правил пример напрямую.
+      // По #116 пример read-only → правка = вытеснение: remove + add.
+      await store.remove('М704');
+      await store.add(FilterMaterial(
+          name: 'М704',
+          group: 'Синтетика',
+          density: 180,
+          t: 0.46,
+          perm: 300,
+          note: 'правка'));
       await store.add(FilterMaterial(
           name: 'Свой материал',
           group: 'Свои',
@@ -148,6 +153,37 @@ void main() {
         expect(b, isNotNull, reason: a.name);
         expectSameCatalogFields(a, b!);
       }
+    });
+
+    test('merge: совпавшая пользовательская запись обновляется на месте, '
+        'без вытеснения', () async {
+      final dir = tempDir();
+      final store = makeStore(dir);
+      await store.load();
+      // Завести свою запись.
+      await store.add(FilterMaterial(
+          name: 'Свой материал',
+          group: 'Свои',
+          density: 250,
+          t: 0.55,
+          perm: 120));
+      final before = store.items.length;
+
+      // Импортировать файл со строкой того же имени.
+      final bytes = buildExcel([
+        row(name: 'Свой материал', perm: '999'),
+      ]);
+      final preview = parseMaterialsExcel(bytes, store);
+      expect(preview.added, 0);
+      expect(preview.updated, 1);
+
+      await applyMaterialsExcelImport(
+          store, preview, MaterialImportMode.merge);
+
+      // Запись обновлена на месте, вытеснения не было, число не изменилось.
+      expect(store.items.length, before);
+      expect(store.find('Свой материал')!.perm, 999);
+      expect(store.isExample('Свой материал'), isFalse);
     });
 
     test('импорт помечает записи как пользовательскую правку', () async {
@@ -310,7 +346,10 @@ void main() {
       ]);
       final preview = parseMaterialsExcel(bytes, store);
       expect(preview.added, 1);
-      expect(preview.updated, 1);
+      // Variant A: раньше updated был 1 (М704 обновлялся на месте).
+      // По #116 М704 — пример, вытесняется: examplesEjected = 1, updated = 0.
+      expect(preview.updated, 0);
+      expect(preview.examplesEjected, 1);
 
       final removed = await applyMaterialsExcelImport(
           store, preview, MaterialImportMode.merge);
