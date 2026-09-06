@@ -426,4 +426,62 @@ void main() {
       expect(preview.errors, isEmpty);
     });
   });
+
+  group('лист «Как заполнять» (#116)', () {
+    test('второй лист: правила, диапазоны и одна строка-пример', () {
+      final bytes = exportMaterialsExcel(const []);
+      final excel = Excel.decodeBytes(bytes);
+      // Первый лист — данные («Материалы»), второй — подсказка.
+      expect(excel.tables.keys.toList(),
+          [kMaterialExcelSheet, kMaterialExcelHelpSheet]);
+
+      final help = excel.tables[kMaterialExcelHelpSheet]!;
+      final text = help.rows
+          .expand((r) => r.map((c) => c?.value?.toString() ?? ''))
+          .join(' ');
+      expect(text, contains('Обязательные колонки'));
+      expect(text, contains('Да / Нет / —'));
+      expect(text, contains('Жёсткие диапазоны'));
+      expect(text, contains('H_max 0–500'));
+      expect(text, contains('Типичные значения'));
+      expect(text, contains('H_max 20–80'));
+      // Одна заполненная строка-пример.
+      expect(text, contains('Пример полотна'));
+    });
+
+    test('parseMaterialsExcel находит лист «Материалы» ПО ИМЕНИ, '
+        'даже если он не первый в файле', () async {
+      final dir = tempDir();
+      final store = makeStore(dir);
+      await store.load();
+
+      // Файл, где «Как заполнять» идёт ПЕРВЫМ, а данные — вторым листом.
+      final excel = Excel.createExcel();
+      excel.delete('Sheet1');
+      excel['Как заполнять'].appendRow([TextCellValue('вспомогательный')]);
+      final data = excel[kMaterialExcelSheet];
+      data.appendRow([for (final h in kMaterialExcelHeaders) TextCellValue(h)]);
+      data.appendRow(row(name: 'Свой'));
+      final bytes = excel.encode()!;
+
+      final preview = parseMaterialsExcel(bytes, store);
+      expect(preview.errors, isEmpty);
+      expect(preview.items.single.name, 'Свой');
+    });
+
+    test('файл, выгруженный как шаблон, импортируется обратно без ошибок',
+        () async {
+      final dir = tempDir();
+      final store = makeStore(dir);
+      await store.load();
+
+      // Шаблон — ноль записей без метки: экспорт одной строки заголовков
+      // + лист «Как заполнять».
+      final bytes = exportMaterialsExcel(const []);
+      final preview = parseMaterialsExcel(bytes, store);
+      expect(preview.errors, isEmpty);
+      expect(preview.totalRows, 0);
+      expect(preview.items, isEmpty);
+    });
+  });
 }

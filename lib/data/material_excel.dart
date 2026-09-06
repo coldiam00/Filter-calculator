@@ -42,6 +42,10 @@ const kMaterialExcelHeaders = [
 /// Имя листа в файле экспорта.
 const kMaterialExcelSheet = 'Материалы';
 
+/// Имя листа-подсказки в файле экспорта (#116, часть 2): правила
+/// заполнения, диапазоны и одна строка-пример.
+const kMaterialExcelHelpSheet = 'Как заполнять';
+
 /// Режим применения импорта.
 enum MaterialImportMode {
   /// Совпадающие по имени — обновить, новые — добавить.
@@ -127,11 +131,57 @@ List<int> exportMaterialsExcel(List<FilterMaterial> items) {
       m.note == null ? null : TextCellValue(m.note!),
     ]);
   }
+  _appendHelpSheet(excel);
   final bytes = excel.encode();
   if (bytes == null) {
     throw StateError('Не удалось собрать файл Excel');
   }
   return bytes;
+}
+
+/// Лист «Как заполнять» (#116, часть 2): правила, диапазоны и одна
+/// заполненная строка-пример. Лист — второй (после «Материалы»), поэтому
+/// импорт, читающий первый лист, его не видит.
+void _appendHelpSheet(Excel excel) {
+  final sheet = excel[kMaterialExcelHelpSheet];
+  sheet.appendRow([TextCellValue('Как заполнять справочник материалов')]);
+  sheet.appendRow([TextCellValue('')]);
+  sheet.appendRow([
+    TextCellValue(
+        'Обязательные колонки: Название, Плотность, Толщина, Проницаемость.')
+  ]);
+  sheet.appendRow([
+    TextCellValue('«Хим. стойкость» принимает только: Да / Нет / —.')
+  ]);
+  sheet.appendRow([
+    TextCellValue('Жёсткие диапазоны (вне их — ошибка импорта): '
+        'плотность 0–2000, толщина 0–5, проницаемость 0–2000, '
+        'температура 0–400, H_max 0–500.')
+  ]);
+  sheet.appendRow([
+    TextCellValue('Типичные значения (вне их — только предупреждение): '
+        'плотность 100–400, толщина 0,3–1,5, проницаемость 50–500, '
+        'H_max 20–80.')
+  ]);
+  sheet.appendRow([TextCellValue('')]);
+  // Заголовки + одна заполненная строка-пример (все значения — в
+  // допустимых диапазонах).
+  sheet.appendRow([for (final h in kMaterialExcelHeaders) TextCellValue(h)]);
+  sheet.appendRow([
+    TextCellValue('Пример полотна'),
+    TextCellValue('Синтетика'),
+    DoubleCellValue(200),
+    DoubleCellValue(0.5),
+    DoubleCellValue(150),
+    DoubleCellValue(130),
+    TextCellValue('—'),
+    TextCellValue('—'),
+    TextCellValue('—'),
+    TextCellValue('Да'),
+    TextCellValue('Окраска'),
+    DoubleCellValue(50),
+    null,
+  ]);
 }
 
 /// Разбор .xlsx и предпросмотр последствий для [catalog].
@@ -146,7 +196,12 @@ MaterialExcelPreview parseMaterialsExcel(
   if (excel.tables.isEmpty) {
     throw const FormatException('В файле нет листов');
   }
-  final sheet = excel.tables.values.first;
+  // Лист — по имени «Материалы», а не по индексу (#116, часть 2): экспорт
+  // теперь пишет второй лист «Как заполнять», и порядок листов не контракт.
+  final sheet = excel.tables[kMaterialExcelSheet];
+  if (sheet == null) {
+    throw const FormatException('В файле нет листа «Материалы»');
+  }
   final rows = sheet.rows;
   if (rows.isEmpty) {
     throw const FormatException('Лист пустой — нет строки заголовков');

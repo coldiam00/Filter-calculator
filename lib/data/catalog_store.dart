@@ -170,22 +170,33 @@ class CatalogStore<T> extends ChangeNotifier {
   /// Пользователь явно удалил все примеры в этом справочнике.
   bool get examplesRemoved => _examplesRemoved;
 
-  /// Удалить все примеры целиком. Записи уходят из [_items], а не
-  /// прячутся в [_hidden] — иначе фильтр экспорта (часть 2 задачи)
-  /// выпустил бы их в Excel. Защиту от возврата примеров при обновлении
-  /// несёт флаг [_examplesRemoved] (его читает [_mergeFactory]).
+  /// Сколько примеров сейчас в справочнике. Для меню «Удалить все примеры»
+  /// (видимость и число в подтверждении/снекбаре).
+  int get examplesCount => _examples.length;
+
+  /// Есть ли сейчас хотя бы один пример.
+  bool get hasExamples => _examples.isNotEmpty;
+
+  /// Удалить все примеры целиком. Каждая запись уходит из [_items]
+  /// (в Excel и шаринг не попадёт), а её имя остаётся в [_hidden]
+  /// надгробием — так же, как это делает [remove] для одиночного
+  /// примера: оба метода обязаны вести себя одинаково (ревью #125).
+  /// Роли разведены: _hidden — «эти конкретные имена больше не наши»,
+  /// [_examplesRemoved] — «новых примеров здесь тоже не заводить».
   /// Сохранение обязательно: кнопка должна переживать перезапуск (#116).
-  /// Возвращает true, если хотя бы один пример был удалён.
+  /// Возвращает true, если хотя бы один пример был удалён; при пустом
+  /// [_examples] ничего не делает (ни флага, ни перезаписи файла) и
+  /// возвращает false — возврат и побочный эффект согласованы (ревью #125).
   Future<bool> removeAllExamples() async {
-    bool changed = false;
+    if (_examples.isEmpty) return false;
     for (final ex in _examples) {
       _items.removeWhere((m) => normalizeEntryName(_nameOf(m)) == ex);
-      changed = true;
+      _hidden.add(ex);
     }
     _examples.clear();
     _examplesRemoved = true;
     await _save();
-    return changed;
+    return true;
   }
 
   /// Запись при загрузке (#106, ревью #112): отказ записи — НЕ битый
@@ -516,6 +527,10 @@ class CatalogStore<T> extends ChangeNotifier {
     _hidden.remove(key);
     // Вернуть метку примера: значение совпадает с каноническим.
     _examples.add(key);
+    // Человек явным действием вернул заводской образец — флага «примеров
+    // здесь больше нет» быть не должно, иначе _mergeFactory перестанет
+    // обновлять эту запись и состояние станет противоречивым (ревью #125).
+    _examplesRemoved = false;
     await _save();
   }
 
@@ -529,10 +544,30 @@ class CatalogStore<T> extends ChangeNotifier {
         'examplesRemoved': _examplesRemoved,
       });
 
+  /// Экспорт для обмена «наружу» (#116, часть 2): тот же документ, что
+  /// [exportJson], но БЕЗ записей-примеров и с 'examples': [] и
+  /// 'examplesRemoved': true — человек делится только своими записями,
+  /// а при обратном импорте «заменить» примеры не возвращаются.
+  /// 'hidden' не трогаем (он не несёт метку примера и безопасен при
+  /// реимпорте). Формат остаётся рабочим файлом — импортируем обратно.
+  String exportJsonForShare() => jsonEncode({
+        'baseVersion': _baseVersion,
+        'items': [
+          for (final m in _items)
+            if (!isExample(_nameOf(m))) _toJson(m),
+        ],
+        'hidden': _hidden.toList(),
+        'examples': <String>[],
+        'examplesRemoved': true,
+      });
+
   /// Импорт «заменить полностью»: рабочий слой становится копией [json].
-  /// Сохраняет [_examplesRemoved] (флаг удаления примеров).
-  /// [_examples] читается из JSON (новый формат #116) или определяется
-  /// миграцией при следующей загрузке (старый формат).
+  /// Это то же заявление «справочник теперь мой», что и Excel-replace:
+  /// флаг [_examplesRemoved] выставляется, если документ не несёт
+  /// примеров (иначе — из ключа 'examplesRemoved'), чтобы примеры не
+  /// вернулись при следующем поднятии заводской версии (#116, часть 2).
+  /// [_examples] читается из JSON (новый формат #116) или пуст (старый
+  /// формат — примеры не заявлены).
   Future<void> importJson(String json) async {
     final doc = jsonDecode(json) as Map<String, dynamic>;
     final items = (doc['items'] as List<dynamic>)
@@ -552,11 +587,12 @@ class CatalogStore<T> extends ChangeNotifier {
       ..clear()
       ..addAll(
           (doc['examples'] as List<dynamic>? ?? []).cast<String>());
-    // Флаг «примеров здесь больше нет» — переживает импорт,
-    // но если ключ есть — берём из файла.
-    if (doc.containsKey('examplesRemoved')) {
-      _examplesRemoved = doc['examplesRemoved'] as bool;
-    }
+    // Флаг «примеров здесь больше нет»: ключ есть — берём из файла;
+    // ключа нет (старый формат, чужой документ) — выводим из содержимого:
+    // нет примеров значит «примеры удалены». Это и закрывает дыру
+    // «Импорт JSON (заменить)» из части 2 (#116).
+    _examplesRemoved =
+        (doc['examplesRemoved'] as bool?) ?? _examples.isEmpty;
     await _save();
   }
 

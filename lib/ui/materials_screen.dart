@@ -58,25 +58,68 @@ class _MaterialsScreenState extends State<MaterialsScreen> {
   }
 
   Future<void> _export() async {
-    final json = catalog.exportJson();
+    // Делимся только своими записями (без примеров) — #116, часть 2.
+    final json = catalog.exportJsonForShare();
     await Share.share(json, subject: 'Справочник материалов (JSON)');
   }
 
   /// Экспорт всего справочника в .xlsx и шаринг файла (#62).
   Future<void> _exportExcel() async {
     try {
-      final bytes = exportMaterialsExcel(catalog.allItems);
+      // Фильтр ставится НА МЕСТЕ ВЫЗОВА (#116, часть 2): уходят только
+      // записи без метки «пример». Внутрь exportMaterialsExcel фильтр не
+      // кладём — функция остаётся чистым экспортёром списка.
+      final own =
+          catalog.allItems.where((m) => !catalog.isExample(m.name)).toList();
+      final bytes = exportMaterialsExcel(own);
       final dir = await getTemporaryDirectory();
       final file = File(
           '${dir.path}/materials_${DateTime.now().millisecondsSinceEpoch}.xlsx');
       await file.writeAsBytes(bytes);
       await Share.shareXFiles([XFile(file.path)],
           text: 'Справочник материалов (Excel)');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Выгружены только ваши записи — примеры не выгружаются')));
+      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('Ошибка экспорта: $e')));
       }
+    }
+  }
+
+  /// Есть ли записи без метки «пример» — по ним выбирается название
+  /// пункта меню: «Скачать шаблон» при нуле своих записей (#116).
+  bool get _hasOwnRecords =>
+      catalog.allItems.any((m) => !catalog.isExample(m.name));
+
+  /// Удалить все примеры: подтверждение с числом, затем снекбар (#116).
+  Future<void> _removeAllExamples() async {
+    final count = catalog.examplesCount;
+    if (count == 0) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Удалить все примеры?'),
+        content: Text('Будет удалено $count примеров. '
+            'Вернуть их через интерфейс нельзя.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Отмена')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Удалить')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await catalog.removeAllExamples();
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Удалено $count примеров')));
     }
   }
 
@@ -279,6 +322,8 @@ class _MaterialsScreenState extends State<MaterialsScreen> {
                   _exportExcel();
                 case 'importExcel':
                   _importExcel();
+                case 'removeExamples':
+                  _removeAllExamples();
                 case 'sort':
                   setState(() => _sortByGroup = !_sortByGroup);
               }
@@ -287,10 +332,17 @@ class _MaterialsScreenState extends State<MaterialsScreen> {
               const PopupMenuItem(value: 'export', child: Text('Экспорт JSON')),
               const PopupMenuItem(
                   value: 'import', child: Text('Импорт JSON (заменить)')),
-              const PopupMenuItem(
-                  value: 'exportExcel', child: Text('Экспорт Excel (.xlsx)')),
+              PopupMenuItem(
+                  value: 'exportExcel',
+                  child: Text(_hasOwnRecords
+                      ? 'Экспорт Excel (.xlsx)'
+                      : 'Скачать шаблон')),
               const PopupMenuItem(
                   value: 'importExcel', child: Text('Импорт Excel (.xlsx)')),
+              if (catalog.hasExamples)
+                const PopupMenuItem(
+                    value: 'removeExamples',
+                    child: Text('Удалить все примеры')),
               PopupMenuItem(
                   value: 'sort',
                   child: Text(_sortByGroup
@@ -479,6 +531,12 @@ class MaterialDetailScreen extends StatelessWidget {
       appBar: AppBar(title: Text(m.name)),
       body: ListView(padding: const EdgeInsets.all(16), children: [
         Text(m.group, style: Theme.of(context).textTheme.labelLarge),
+        if (catalog.isExample(m.name))
+          const Padding(
+            padding: EdgeInsets.only(top: 4),
+            child: Text('Пример — только для чтения',
+                style: TextStyle(color: Colors.blueGrey)),
+          ),
         if (catalog.isModified(m.name))
           const Padding(
             padding: EdgeInsets.only(top: 4),
@@ -510,14 +568,16 @@ class MaterialDetailScreen extends StatelessWidget {
         if (m.note != null) _infoRow('Примечание', m.note!),
         const SizedBox(height: 16),
         Wrap(spacing: 8, runSpacing: 8, children: [
-          FilledButton.icon(
-            icon: const Icon(Icons.edit),
-            label: const Text('Редактировать'),
-            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
-              builder: (_) =>
-                  MaterialEditScreen(catalog: catalog, existing: m),
-            )),
-          ),
+          if (!catalog.isExample(m.name))
+            FilledButton.icon(
+              icon: const Icon(Icons.edit),
+              label: const Text('Редактировать'),
+              onPressed: () =>
+                  Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) =>
+                    MaterialEditScreen(catalog: catalog, existing: m),
+              )),
+            ),
           OutlinedButton.icon(
             icon: const Icon(Icons.copy),
             label: const Text('Создать на основе'),
@@ -537,24 +597,32 @@ class MaterialDetailScreen extends StatelessWidget {
           OutlinedButton.icon(
             icon: const Icon(Icons.delete_outline, color: Colors.red),
             label: Text(
-                catalog.isBuiltin(m.name) ? 'Скрыть' : 'Удалить',
+                catalog.isExample(m.name)
+                    ? 'Удалить'
+                    : (catalog.isBuiltin(m.name) ? 'Скрыть' : 'Удалить'),
                 style: const TextStyle(color: Colors.red)),
             onPressed: () async {
+              final isExample = catalog.isExample(m.name);
               final builtin = catalog.isBuiltin(m.name);
               final ok = await showDialog<bool>(
                 context: context,
                 builder: (ctx) => AlertDialog(
-                  title: Text(builtin ? 'Скрыть материал?' : 'Удалить материал?'),
-                  content: Text(builtin
-                      ? 'Заводская запись «${m.name}» будет скрыта. Вернуть — «Сбросить к заводскому» невозможно до повторного появления; запись останется в файле.'
-                      : 'Пользовательская запись «${m.name}» будет удалена насовсем.'),
+                  title: Text(isExample || !builtin
+                      ? 'Удалить материал?'
+                      : 'Скрыть материал?'),
+                  content: Text(isExample
+                      ? 'Запись «${m.name}» — пример. Она будет удалена из '
+                          'справочника, вернуть её через интерфейс нельзя.'
+                      : builtin
+                          ? 'Заводская запись «${m.name}» будет скрыта. Вернуть — «Сбросить к заводскому» невозможно до повторного появления; запись останется в файле.'
+                          : 'Пользовательская запись «${m.name}» будет удалена насовсем.'),
                   actions: [
                     TextButton(
                         onPressed: () => Navigator.pop(ctx, false),
                         child: const Text('Отмена')),
                     FilledButton(
                         onPressed: () => Navigator.pop(ctx, true),
-                        child: Text(builtin ? 'Скрыть' : 'Удалить')),
+                        child: Text(isExample || !builtin ? 'Удалить' : 'Скрыть')),
                   ],
                 ),
               );

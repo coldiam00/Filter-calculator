@@ -347,6 +347,18 @@ class _ModeScreenState extends State<ModeScreen>
     return widget.materials?.find(name);
   }
 
+  /// Материал расчёта — заводской пример (демонстрационные данные, #116).
+  /// Признак вычисляется здесь, где справочник доступен, и передаётся в
+  /// ReportBuilder отдельным полем: сам отчёт справочника не видит, а
+  /// формат MaterialSnapshot (карточки, .fcards) менять нельзя. Запасной
+  /// kFactoryM704Snapshot в _cardFromValues — тоже заводской пример
+  /// («М704»), поэтому при шаринге карточки с ним признак истинен.
+  bool get _materialIsDemo {
+    final name = _materialName;
+    if (name == null) return false;
+    return widget.materials?.isExample(name) ?? false;
+  }
+
   /// Маркер «(изменён)»: толщина расходится с карточкой материала.
   bool get _materialModified {
     final m = _selectedMaterial;
@@ -562,6 +574,7 @@ class _ModeScreenState extends State<ModeScreen>
       values: _values,
       result: result,
       material: _selectedMaterial?.snapshot(),
+      demoMaterial: _materialIsDemo,
       dustTypeName: _dustTypeName,
       workMode: _workMode,
       dpAllowed: _values['dpAllowed'],
