@@ -170,19 +170,21 @@ class CatalogStore<T> extends ChangeNotifier {
   /// Пользователь явно удалил все примеры в этом справочнике.
   bool get examplesRemoved => _examplesRemoved;
 
-  /// Удалить все примеры: скрыть их и записать флаг.
+  /// Удалить все примеры целиком. Записи уходят из [_items], а не
+  /// прячутся в [_hidden] — иначе фильтр экспорта (часть 2 задачи)
+  /// выпустил бы их в Excel. Защиту от возврата примеров при обновлении
+  /// несёт флаг [_examplesRemoved] (его читает [_mergeFactory]).
+  /// Сохранение обязательно: кнопка должна переживать перезапуск (#116).
   /// Возвращает true, если хотя бы один пример был удалён.
-  bool removeAllExamples() {
+  Future<bool> removeAllExamples() async {
     bool changed = false;
     for (final ex in _examples) {
-      _hidden.add(ex);
+      _items.removeWhere((m) => normalizeEntryName(_nameOf(m)) == ex);
       changed = true;
     }
     _examples.clear();
     _examplesRemoved = true;
-    if (changed) {
-      notifyListeners();
-    }
+    await _save();
     return changed;
   }
 
