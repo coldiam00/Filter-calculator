@@ -120,15 +120,18 @@ class FilterMaterial {
     required this.t,
     required this.perm,
     this.tMax,
-    this.minParticle = '—',
-    this.efficiency = '—',
-    this.cleanClass = '—',
+    String? minParticle,
+    String? efficiency,
+    String? cleanClass,
     this.chemResistant,
     this.process = '',
     this.hMax,
     this.note,
     Map<String, ProvenanceMark>? provenance,
-  }) : provenance = provenance ?? customProvenance();
+  })  : minParticle = normalize(minParticle),
+        efficiency = normalize(efficiency),
+        cleanClass = normalize(cleanClass),
+        provenance = provenance ?? customProvenance();
 
   /// «Пусто» для справочных строковых полей (group, cleanClass,
   /// minParticle, efficiency, process): '' после trim ИЛИ '—'.
@@ -138,6 +141,18 @@ class FilterMaterial {
   static bool isBlank(String v) {
     final t = v.trim();
     return t.isEmpty || t == '—';
+  }
+
+  /// Правило ЗАПИСИ пустых справочных строк (group, cleanClass,
+  /// minParticle, efficiency): null/''/пробелы → '—', иначе — значение
+  /// без краевых пробелов. Парно к [isBlank] (правило ЧТЕНИЯ):
+  /// isBlank(normalize(v)) — true для любого пустого входа.
+  /// До #124 правило записи жило в трёх копиях (импортёр Excel,
+  /// ручной ввод, умолчания конструктора) — сведено сюда и зовётся
+  /// из всех трёх мест.
+  static String normalize(String? v) {
+    final t = (v ?? '').trim();
+    return t.isEmpty ? '—' : t;
   }
 
   /// Группа задана (не пусто по [isBlank]).

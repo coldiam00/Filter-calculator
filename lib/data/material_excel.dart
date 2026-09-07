@@ -274,14 +274,14 @@ MaterialExcelPreview parseMaterialsExcel(
       // (customProvenance по умолчанию), маркер «изменён» сработает.
       final m = FilterMaterial(
         name: name,
-        group: cell(1).trim().isEmpty ? '—' : cell(1).trim(),
+        group: FilterMaterial.normalize(cell(1)),
         density: density!,
         t: t!,
         perm: perm!,
         tMax: tMax,
-        minParticle: cell(6).trim().isEmpty ? '—' : cell(6).trim(),
-        efficiency: cell(7).trim().isEmpty ? '—' : cell(7).trim(),
-        cleanClass: cell(8).trim().isEmpty ? '—' : cell(8).trim(),
+        minParticle: FilterMaterial.normalize(cell(6)),
+        efficiency: FilterMaterial.normalize(cell(7)),
+        cleanClass: FilterMaterial.normalize(cell(8)),
         chemResistant: chem,
         process: cell(10).trim(),
         hMax: hMax,
