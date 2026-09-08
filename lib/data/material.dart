@@ -120,18 +120,15 @@ class FilterMaterial {
     required this.t,
     required this.perm,
     this.tMax,
-    String? minParticle,
-    String? efficiency,
-    String? cleanClass,
+    this.minParticle = '—',
+    this.efficiency = '—',
+    this.cleanClass = '—',
     this.chemResistant,
     this.process = '',
     this.hMax,
     this.note,
     Map<String, ProvenanceMark>? provenance,
-  })  : minParticle = normalize(minParticle),
-        efficiency = normalize(efficiency),
-        cleanClass = normalize(cleanClass),
-        provenance = provenance ?? customProvenance();
+  }) : provenance = provenance ?? customProvenance();
 
   /// «Пусто» для справочных строковых полей (group, cleanClass,
   /// minParticle, efficiency, process): '' после trim ИЛИ '—'.
@@ -144,14 +141,19 @@ class FilterMaterial {
   }
 
   /// Правило ЗАПИСИ пустых справочных строк (group, cleanClass,
-  /// minParticle, efficiency): null/''/пробелы → '—', иначе — значение
+  /// minParticle, efficiency): ''/пробелы → '—', иначе — значение
   /// без краевых пробелов. Парно к [isBlank] (правило ЧТЕНИЯ):
   /// isBlank(normalize(v)) — true для любого пустого входа.
-  /// До #124 правило записи жило в трёх копиях (импортёр Excel,
-  /// ручной ввод, умолчания конструктора) — сведено сюда и зовётся
-  /// из всех трёх мест.
-  static String normalize(String? v) {
-    final t = (v ?? '').trim();
+  ///
+  /// Зовётся ТОЛЬКО из двух точек записи — импортёр Excel и ручное
+  /// заведение. Конструктор намеренно НЕ нормализует: fromJson идёт
+  /// через конструктор, и нормализация на чтении меняла бы
+  /// сериализацию прочитанных записей ('' → '—'), а с ней — миграцию
+  /// примеров #116 (запись, отличавшаяся от эталона только пустой
+  /// строкой, получила бы метку примера и была бы заменена). Умолчания
+  /// конструктора (`= '—'`) — «поле опущено», не «поле пустое» — не трогаем.
+  static String normalize(String v) {
+    final t = v.trim();
     return t.isEmpty ? '—' : t;
   }
 

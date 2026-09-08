@@ -1,12 +1,16 @@
 // #124, часть 2: правило ЗАПИСИ пустых справочных строк сведено в одно
 // место — FilterMaterial.normalize (lib/data/material.dart, рядом с isBlank).
-// До #124 подстановка «—» жила в трёх копиях: импортёр Excel, ручное
-// заведение, умолчания конструктора. Здесь доказывается, что все три
-// точки входа на ОДНОМ И ТОМ ЖЕ пустом вводе дают один результат.
+// Зовётся из двух точек записи: импортёр Excel и ручное заведение.
 //
-// Парно к PR-2 (#124, часть 1 — UI): тот меняет экран, этот — только
-// запись. Поведение записи не меняется — существующие тесты зелёные
-// без правок (З1), экспорт Excel побайтно прежний.
+// Конструктор намеренно НЕ нормализует (вариант А из ревью): fromJson идёт
+// через конструктор, поэтому нормализация на чтении меняла бы сериализацию
+// прочитанных записей ('' → '—'), а с ней — миграцию примеров #116: запись,
+// отличавшаяся от заводского эталона только пустой строкой в справочном
+// поле, получила бы метку примера и была бы заменена при следующем
+// обновлении. Это закреплено тестом ниже (миграция #116).
+//
+// Парно к PR #141 (#124, часть 1 — UI). Поведение не меняется:
+// существующие тесты зелёные без правок (З1), чтение побайтно верно.
 import 'dart:io';
 
 import 'package:excel/excel.dart';
@@ -70,8 +74,7 @@ void main() {
       ];
 
   group('FilterMaterial.normalize — правило записи (#124)', () {
-    test('пустой ввод (null, «», пробелы) и «—» → «—»', () {
-      expect(FilterMaterial.normalize(null), '—');
+    test('пустой ввод («», пробелы) и «—» → «—»', () {
       expect(FilterMaterial.normalize(''), '—');
       expect(FilterMaterial.normalize('   '), '—');
       expect(FilterMaterial.normalize('—'), '—');
@@ -83,25 +86,76 @@ void main() {
     });
   });
 
-  group('одно пустое значение — один результат из всех трёх точек входа', () {
-    test('конструктор: пустые minParticle/efficiency/cleanClass → «—»', () {
-      final m = FilterMaterial(
-        name: 'n',
-        group: 'g',
-        density: 1,
-        t: 1,
-        perm: 1,
-        minParticle: '',
-        efficiency: '',
-        cleanClass: '',
-      );
-      expect(m.minParticle, '—');
-      expect(m.efficiency, '—');
-      expect(m.cleanClass, '—');
+  group('чтение не нормализуется (конструктор/fromJson)', () {
+    test('прочитанные «» и «  » остаются как есть; умолчание — «—»', () {
+      // fromJson воспроизводит файл как есть — без trim и без подмены на «—».
+      final m = FilterMaterial.fromJson({
+        'name': 'Тест',
+        'group': '—',
+        'density': 200,
+        't': 0.5,
+        'perm': 150,
+        'minParticle': '',
+        'efficiency': '  ',
+        'cleanClass': '',
+        'process': '',
+      });
+      expect(m.cleanClass, '');
+      expect(m.minParticle, '');
+      expect(m.efficiency, '  ');
+
+      // Умолчание конструктора (поле опущено) — «—», как раньше.
+      final def =
+          FilterMaterial(name: 'n', group: 'g', density: 1, t: 1, perm: 1);
+      expect(def.cleanClass, '—');
+      expect(def.minParticle, '—');
+      expect(def.efficiency, '—');
     });
 
-    test('Excel-импорт: пустые ячейки → «—», как конструктор на том же вводе',
+    test('миграция #116: запись с «» в cleanClass НЕ получает метку примера',
         () async {
+      // Заводской слой: «Тест» с cleanClass «—» и «Эталон» с «G4».
+      const factoryJson = '{"version":1,"items":['
+          '{"name":"Тест","group":"—","density":200,"t":0.5,"perm":150,'
+          '"minParticle":"—","efficiency":"—","cleanClass":"—","process":""},'
+          '{"name":"Эталон","group":"Синтетика","density":210,"t":0.6,'
+          '"perm":160,"minParticle":"—","efficiency":"—","cleanClass":"G4",'
+          '"process":""}]}';
+      // Рабочий файл старого формата (без ключа 'examples'): «Тест»
+      // отличается от эталона ТОЛЬКО пустой строкой cleanClass («» vs «—»),
+      // «Эталон» совпадает с заводским побайтно.
+      const workingJson = '{"baseVersion":1,"items":['
+          '{"name":"Тест","group":"—","density":200,"t":0.5,"perm":150,'
+          '"minParticle":"—","efficiency":"—","cleanClass":"","process":""},'
+          '{"name":"Эталон","group":"Синтетика","density":210,"t":0.6,'
+          '"perm":160,"minParticle":"—","efficiency":"—","cleanClass":"G4",'
+          '"process":""}],"hidden":[]}';
+
+      final dir = Directory.systemTemp.createTempSync('migr124_');
+      final workingFile = File('${dir.path}/materials.json');
+      workingFile.writeAsStringSync(workingJson);
+
+      final store = CatalogStore<FilterMaterial>(
+        factoryLoader: () async => factoryJson,
+        workingFileLoader: () async => workingFile,
+        fromJson: FilterMaterial.fromJson,
+        toJson: (m) => m.toJson(),
+        nameOf: (m) => m.name,
+      );
+      await store.load();
+
+      // Прочитанная пустая строка воспроизведена как есть — не «—».
+      expect(store.find('Тест')!.cleanClass, '');
+      // Метку примера «Тест» НЕ получает: это правка пользователя, и она
+      // не должна быть заменена при следующем обновлении справочника.
+      expect(store.isExample('Тест'), isFalse);
+      // Положительный контроль: побайтно совпавшая запись — пример.
+      expect(store.isExample('Эталон'), isTrue);
+    });
+  });
+
+  group('одно пустое значение — один результат из обеих точек записи', () {
+    test('Excel-импорт: пустые ячейки group/классов → «—»', () async {
       final store = makeStore();
       await store.load();
       final bytes = buildExcel(row(
@@ -115,28 +169,15 @@ void main() {
       expect(preview.errors, isEmpty);
       final m = preview.items.single;
 
-      // Группа и классы очистки — «—», как при ручном заведении.
       expect(m.group, '—');
       expect(m.minParticle, '—');
       expect(m.efficiency, '—');
       expect(m.cleanClass, '—');
       // process не дашируется — это намеренно (подзаголовок списка, #124 ч.1).
       expect(m.process, '');
-
-      // Ровно то же, что даёт конструктор на том же пустом вводе.
-      final byCtor = FilterMaterial(
-        name: 'Импорт',
-        group: '',
-        density: 200,
-        t: 0.5,
-        perm: 150,
-      );
-      expect(m.minParticle, byCtor.minParticle);
-      expect(m.efficiency, byCtor.efficiency);
-      expect(m.cleanClass, byCtor.cleanClass);
     });
 
-    testWidgets('ручное заведение: пустые поля → «—», как конструктор и Excel',
+    testWidgets('ручное заведение: пустые поля → «—», как и Excel-импорт',
         (tester) async {
       // Весь формуляр должен быть построен (кнопка «Сохранить» — внизу
       // ленивого ListView, на дефолтном экране не отстраивается).
