@@ -720,14 +720,14 @@ class _MaterialEditScreenState extends State<MaterialEditScreen> {
     final src = widget.existing ?? widget.basedOn;
     final m = mat.FilterMaterial(
       name: _name.text.trim(),
-      group: _group.text.trim().isEmpty ? '—' : _group.text.trim(),
+      group: mat.FilterMaterial.normalize(_group.text),
       density: _parse(_density.text) ?? 0,
       t: _parse(_t.text) ?? 0,
       perm: _parse(_perm.text) ?? 0,
       tMax: _parse(_tMax.text),
-      minParticle: _minParticle.text.trim().isEmpty ? '—' : _minParticle.text.trim(),
-      efficiency: _efficiency.text.trim().isEmpty ? '—' : _efficiency.text.trim(),
-      cleanClass: _cleanClass.text.trim().isEmpty ? '—' : _cleanClass.text.trim(),
+      minParticle: mat.FilterMaterial.normalize(_minParticle.text),
+      efficiency: mat.FilterMaterial.normalize(_efficiency.text),
+      cleanClass: mat.FilterMaterial.normalize(_cleanClass.text),
       chemResistant: _chemResistant,
       process: _process.text.trim(),
       hMax: _parse(_hMax.text),
