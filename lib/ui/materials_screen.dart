@@ -281,18 +281,30 @@ class _MaterialsScreenState extends State<MaterialsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final groups = catalog.items.map((m) => m.group).toSet().toList()..sort();
+    // #124: материал без группы не создаёт пункт «—» в фильтре по группе —
+    // пустая группа (по isBlank) не группа, её в фильтре быть не должно.
+    final groups = catalog.items
+        .map((m) => m.group)
+        .where((g) => !mat.FilterMaterial.isBlank(g))
+        .toSet()
+        .toList()
+      ..sort();
     final items = _visible();
 
     // Группировка списка по полю group.
     final children = <Widget>[];
     String? lastGroup;
     for (final m in items) {
-      if (m.group != lastGroup) {
-        lastGroup = m.group;
+      // #124: заголовок секции — словами «Без группы», а не прочерк.
+      // Ключ группировки — тоже по подписи: материалы с пустой группой
+      // в разных вариантах записи («», «—») не дают двух секций.
+      final groupLabel =
+          mat.FilterMaterial.isBlank(m.group) ? 'Без группы' : m.group;
+      if (groupLabel != lastGroup) {
+        lastGroup = groupLabel;
         children.add(Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-          child: Text(m.group, style: Theme.of(context).textTheme.labelLarge),
+          child: Text(groupLabel, style: Theme.of(context).textTheme.labelLarge),
         ));
       }
       children.add(_MaterialTile(
@@ -410,7 +422,9 @@ class _MaterialTile extends StatelessWidget {
     final m = material;
     return ListTile(
       title: Text(m.name),
-      subtitle: Text(m.process),
+      // #124: при пустом процессе подзаголовка нет вовсе (subtitle: null),
+      // а не прочерк под именем материала.
+      subtitle: mat.FilterMaterial.isBlank(m.process) ? null : Text(m.process),
       trailing: Row(mainAxisSize: MainAxisSize.min, children: [
         if (catalog.isModified(m.name))
           const Tooltip(message: 'Изменён относительно заводского',
@@ -516,6 +530,11 @@ class MaterialDetailScreen extends StatelessWidget {
     }
     String fnum(double? v) =>
         v == null ? '—' : (v == v.roundToDouble() ? v.toStringAsFixed(0) : '$v');
+    // #124: строки карточки материала — таблица данных, прочерк «—» здесь
+    // намеренно (а НЕ пустота): «Класс очистки: —» честнее дырки и
+    // симметрична соседним строкам. В отличие от заголовка группы и
+    // подзаголовка списка (там пусто → «Без группы» / без подзаголовка),
+    // прочерк в карточке НЕ убирать — решение осознанное, не «дочищать».
     final values = <String, String>{
       'density': fnum(m.density),
       't': fnum(m.t),
@@ -530,7 +549,10 @@ class MaterialDetailScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: Text(m.name)),
       body: ListView(padding: const EdgeInsets.all(16), children: [
-        Text(m.group, style: Theme.of(context).textTheme.labelLarge),
+        Text(
+          mat.FilterMaterial.isBlank(m.group) ? 'Без группы' : m.group,
+          style: Theme.of(context).textTheme.labelLarge,
+        ),
         if (catalog.isExample(m.name))
           const Padding(
             padding: EdgeInsets.only(top: 4),
