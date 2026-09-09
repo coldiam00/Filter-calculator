@@ -78,6 +78,6 @@ void main() {
         ProductCard(name: 'X', modeIndex: 0, values: const {}));
     expect(noTemp.containsKey('gasTemperature'), isFalse);
     expect(noTemp['dpAllowed'], 150); // дефолт
-    expect(noTemp['constructionC'], 135);
+    expect(noTemp['constructionC'], 12);
   });
 }

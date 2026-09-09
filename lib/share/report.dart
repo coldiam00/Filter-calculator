@@ -12,6 +12,7 @@ import 'package:share_plus/share_plus.dart';
 import '../data/material.dart';
 import '../engine/calculator.dart';
 import '../ui/fields.dart';
+import 'velocity_limit_text.dart';
 
 /// Формирование текстовой сводки и PDF-отчёта по расчёту.
 class ReportBuilder {
@@ -521,6 +522,7 @@ class ReportBuilder {
 
     String f(double? v, [int d = 2]) => v == null ? '—' : _num(v, d);
     final c = _num(constructionC ?? kDefaultConstructionC, 1);
+    final vExpl = velocityLimitExplanation(r);
 
     return [
       ('Высота гофры (H)', '${f(r.pleatHeight)} мм'),
@@ -559,6 +561,14 @@ class ReportBuilder {
         'Скорость фильтрации (v)',
         '${f(r.filtrationSpeed)} м/мин ${velocityStatus()}'.trim()
       ),
+      // #117 шаг 4: чем ограничено v_доп + две несработавшие величины.
+      (
+        'Допустимая скорость (v_доп)',
+        vExpl == null
+            ? '—'
+            : '${f(r.velocityAllowed)} м/мин — ${vExpl.reason}'
+                '${vExpl.others.isEmpty ? '' : ' ${vExpl.others}'}',
+      ),
       ('Требуемая площадь (A_треб)', '${f(r.areaRequired, 3)} м²'),
       ('Допустимый расход (Q_max)', '${f(r.flowMax, 1)} м³/ч'),
       (
@@ -572,6 +582,13 @@ class ReportBuilder {
       ('ΔP₀ конструкции (C=$c)', '${f(r.pressureDropConstruction, 1)} Па'),
       ('ΔP₀ картриджа — итого', '${f(r.pressureDropTotal, 1)} Па'),
       ('Допуск ΔP₀', '${_num(dpAllowed ?? kDefaultDpAllowed, 0)} Па'),
+      (
+        'Чистый картридж на этой скорости',
+        r.pressureDropTotal == null
+            ? '—'
+            : '${f(r.pressureDropTotal, 1)} Па из ваших '
+                '${_num(dpAllowed ?? kDefaultDpAllowed, 0)}',
+      ),
       ('Масса полотна', '${f(r.mediaMass, 3)} кг'),
       ('Контроль скорости', controlStatusText(r.velocityStatus)),
       ('Контроль гофрировки', pleatStatus().isEmpty ? '—' : pleatStatus()),

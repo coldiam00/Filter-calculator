@@ -93,9 +93,9 @@ const kDpAllowedField = FieldDef(
   label: 'Допустимое ΔP₀ чистого картриджа',
   unit: 'Па',
   hint:
-      'Из паспорта установки или по возможностям вентилятора. Типично '
-      '100–250 Па. Это сопротивление картриджа целиком — вводится как есть, '
-      'пересчитывать не нужно',
+      'Связь с паспортом вентилятора: это допустимое сопротивление установки '
+      'целиком. Считанный перепад чистого картриджа сравнивается с ним как '
+      'проверка запаса, а не как ограничитель скорости',
   defaultValue: kDefaultDpAllowed,
 );
 
@@ -195,9 +195,10 @@ class ModeDef {
   /// (byBeta / byArea / byN) и какое из связанных полей уходит в ядро.
   /// null — водящее по умолчанию ([defaultDrivingKey]).
   ///
-  /// [constructionC] — константа конструкции из настроек (#26);
-  /// на расчётных экранах поля C нет. null → умолчание ядра
-  /// (135, Excel Материалы!D26).
+  /// [constructionC] — константа конструкции (обычно умолчание ядра;
+  /// ненулевое значение — только воспроизведение старой карточки, #117 шаг 6).
+  /// [velocityCeiling] — предельная удельная нагрузка из настроек (#117);
+  /// null → умолчание ядра.
   ///
   /// Условия задачи (#28): [material] — снимок выбранного материала
   /// (permeability/плотность/H_max/tMax/химстойкость), [workMode] —
@@ -209,6 +210,7 @@ class ModeDef {
     Map<String, double> values, {
     String? driving,
     double? constructionC,
+    double? velocityCeiling,
     MaterialSnapshot? material,
     WorkMode? workMode,
     double? dustNorm,
@@ -256,7 +258,8 @@ class ModeDef {
       kEff: v('kEff', kDefaultKEff),
       gap: v('gap', 2.0),
       flow: v('flow'),
-      constructionC: constructionC ?? kDefaultConstructionC, // Excel Материалы!D26
+      constructionC: constructionC ?? kDefaultConstructionC,
+      velocityCeiling: velocityCeiling ?? kDefaultVelocityCeiling,
       // Условия задачи (#28); умолчания совпадают с ядром 2.0.
       workMode: workMode ?? WorkMode.pulse,
       dustNorm: dustNorm,

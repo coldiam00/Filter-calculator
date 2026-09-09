@@ -41,7 +41,7 @@ void main() {
     WidgetTester tester, {
     List<ModeDef>? modes,
     ParamBus? bus,
-    double Function(FilterShape)? constructionCFor,
+    double Function()? velocityCeiling,
     Size size = const Size(900, 4200),
     double textScale = 1.0,
   }) async {
@@ -55,7 +55,7 @@ void main() {
           body: CalcScreen(
             modes: modes ?? kModes,
             bus: bus ?? ParamBus(),
-            constructionCFor: constructionCFor ?? (_) => 135,
+            velocityCeiling: velocityCeiling ?? () => 1.2,
           ),
         ),
       ),
@@ -146,27 +146,6 @@ void main() {
       await tester.pumpAndSettle();
       await expandSection(tester, 'Гофрировка', 'Pleat ratio (β)');
       expect(ctrlOf(tester, 'Площадь фильтрации целевая (A)').text, '12');
-    });
-
-    testWidgets('C при смене формы запрашивается для выбранной формы',
-        (tester) async {
-      final requested = <FilterShape>[];
-      await pumpCalc(tester, constructionCFor: (shape) {
-        requested.add(shape);
-        return 135;
-      });
-      // Ввод, запускающий пересчёт на цилиндре (не дефолт — иначе
-      // текст не меняется и пересчёта нет).
-      await enter(tester, 'Высота картриджа (L)', '650');
-      expect(requested, contains(FilterShape.cylinder));
-
-      requested.clear();
-      await tester.tap(find.text('Конус').first);
-      await tester.pumpAndSettle();
-      await enter(tester, 'Высота конуса по оси (L)', '1100');
-      expect(requested, contains(FilterShape.cone));
-      expect(requested, isNot(contains(FilterShape.cylinder)),
-          reason: 'после смены формы C берётся только для неё');
     });
 
     /// Тестовая «третья форма»: отдельный ModeDef вне kModes

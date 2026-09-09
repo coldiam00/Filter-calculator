@@ -93,7 +93,7 @@ void main() {
       expect(i.aggressive, isFalse);
       expect(i.permeability, isNull);
       expect(i.gasTemperature, isNull);
-      expect(i.constructionC, 135);
+      expect(i.constructionC, 12);
     });
   });
 
@@ -152,13 +152,14 @@ void main() {
           workMode: WorkMode.pulse,
           dustNorm: 0.55));
       expect(r.velocityAllowed, closeTo(0.55, 1e-9));
-      // Статический: та же пыль игнорируется — v_доп по ΔP₀.
+      // Статический: та же пыль игнорируется — v_доп по потолку
+      // (при C=12 ΔP₀ больше не лимитирует: byPressure ≈ 5.45 > 1.2).
       final rs = FilterCalculator.calculate(mode.buildInputs(values(),
           material: const MaterialSnapshot(
               name: 'М704', density: 180, t: 0.46, perm: 215),
           workMode: WorkMode.static_,
           dustNorm: effectiveDustNorm(WorkMode.static_, 0.55)));
-      expect(rs.velocityAllowed, closeTo(0.9966520731393252, 1e-9));
+      expect(rs.velocityAllowed, closeTo(1.2, 1e-9));
     });
   });
 
