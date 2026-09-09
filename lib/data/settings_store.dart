@@ -78,10 +78,10 @@ class AppSettings extends ChangeNotifier {
   Future<void> _save() async {
     final file = await _fileLoader();
     // #108: атомарная запись — обрыв не оставляет обрезанный settings.json.
+    // «version» не пишем: его никто не читает, а «1» для новой схемы лгал бы.
     await writeTextFileAtomic(
         file,
         jsonEncode({
-          'version': 1,
           'velocityCeiling': _velocityCeiling,
         }));
   }

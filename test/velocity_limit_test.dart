@@ -90,6 +90,19 @@ void main() {
       expect(r.velocityAllowed, closeTo(1.2, eps));
       expect(r.velocityLimit, VelocityLimit.dustNorm);
     });
+
+    test('равенство запасной нормы и потолка (1.2 = 1.2) → потолок, норма видна',
+        () {
+      // Свежая установка: пыль не выбрана → запасная норма 1.2, потолок 1.2.
+      // Это самое обычное равенство, а не экзотика. Приоритет закреплён:
+      // потолок > норма > ΔP₀ (перестановка веток ломает этот тест).
+      final r = calc(dustNorm: null);
+      expect(r.velocityAllowed, closeTo(1.2, eps));
+      expect(r.velocityLimit, VelocityLimit.ceiling);
+      final t = velocityLimitExplanation(r)!;
+      expect(t.reason, 'упёрлось в предельную нагрузку');
+      expect(t.others, contains('по норме для этой пыли 1.20'));
+    });
   });
 
   group('текст «чем ограничено» (#117, шаг 4)', () {
