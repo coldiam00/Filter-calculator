@@ -31,9 +31,9 @@ class ModeScreen extends StatefulWidget {
   /// Имя карточки из открытой записи «Базы» (#80).
   final String? initialCardName;
 
-  /// Константа конструкции C из настроек (#26) — геттер, чтобы
+  /// Предельная удельная нагрузка из настроек (#117) — геттер, чтобы
   /// перерасчёт брал актуальное значение. null → умолчание ядра.
-  final double Function()? constructionC;
+  final double Function()? velocityCeiling;
 
   /// «База» карточек продукта (#80); null — секция карточки скрыта.
   final CatalogStore<ProductCard>? cards;
@@ -53,7 +53,7 @@ class ModeScreen extends StatefulWidget {
     required this.bus,
     this.initialValues,
     this.initialCardName,
-    this.constructionC,
+    this.velocityCeiling,
     this.cards,
     this.materials,
     this.dust,
@@ -390,7 +390,8 @@ class _ModeScreenState extends State<ModeScreen>
       widget.mode.buildInputs(
         values,
         driving: driving,
-        constructionC: _constructionCOverride ?? widget.constructionC?.call(),
+        constructionC: _constructionCOverride,
+        velocityCeiling: widget.velocityCeiling?.call(),
         material: _selectedMaterial?.snapshot(),
         workMode: _workMode,
         // Норма по пыли — только в импульсном режиме; в статическом null.
@@ -581,7 +582,7 @@ class _ModeScreenState extends State<ModeScreen>
       gasTemperature: _values['gasTemperature'],
       aggressive: _aggressive,
       sizeName: _selectedCard?.name,
-      constructionC: _constructionCOverride ?? widget.constructionC?.call(),
+      constructionC: _constructionCOverride,
       photos: photoFiles,
     );
     final choice = await showModalBottomSheet<String>(
@@ -731,9 +732,7 @@ class _ModeScreenState extends State<ModeScreen>
       dpAllowed: _values['dpAllowed'] ?? kDefaultDpAllowed,
       gasTemperature: _values['gasTemperature'],
       aggressive: _aggressive,
-      constructionC:
-          _constructionCOverride ?? widget.constructionC?.call() ??
-              kDefaultConstructionC,
+      constructionC: _constructionCOverride ?? kDefaultConstructionC,
       photos: photos,
       comment: comment,
       // #106: перезапись существующей карточки — та же карточка, id

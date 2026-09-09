@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../engine/calculator.dart';
+import '../share/velocity_limit_text.dart';
 
 /// Форматирование чисел в результатах.
 String fmt(double? v, [int digits = 2]) {
@@ -326,16 +327,27 @@ class _ResultsViewState extends State<ResultsView> {
       if (v != null && vAllowed != null) ...[
         _SpeedScale(v: v, vAllowed: vAllowed, severityColor: _severityColor(severity)),
         const SizedBox(height: 2),
-        Text(
-          widget.isStatic
-              ? 'Статический режим: скорость не лимитируется, ограничение по ΔP₀'
-              : 'допустимая v_доп = ${fmt(vAllowed)} м/мин',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
+        ..._velocityLimitLines(r, vAllowed),
       ] else
         Text('v = ${fmt(v)} м/мин · v_доп = ${fmt(vAllowed)} м/мин',
             style: Theme.of(context).textTheme.bodySmall),
     ]);
+  }
+
+  /// Строка «чем ограничено» v_доп (#117, шаг 4): причина + две
+  /// несработавшие величины. Единый источник — [velocityLimitExplanation].
+  List<Widget> _velocityLimitLines(CalcResult r, double vAllowed) {
+    final expl = velocityLimitExplanation(r);
+    final style = Theme.of(context).textTheme.bodySmall;
+    return [
+      Text(
+        'допустимая v_доп = ${fmt(vAllowed)} м/мин'
+        '${expl != null ? ' — ${expl.reason}' : ''}',
+        style: style,
+      ),
+      if (expl != null && expl.others.isNotEmpty)
+        Text(expl.others, style: style),
+    ];
   }
 
   // --- Разбивка сопротивления (#25): все три числа + допуск ---
@@ -358,8 +370,10 @@ class _ResultsViewState extends State<ResultsView> {
       Text(row('ΔP₀ конструкции', r.pressureDropConstruction)),
       Text(row('ΔP₀ картриджа — итого', r.pressureDropTotal),
           style: const TextStyle(fontWeight: FontWeight.w600)),
-      if (widget.dpAllowed != null)
-        Text('допустимо ${fmt(widget.dpAllowed, 0)} Па'),
+      if (widget.dpAllowed != null && r.pressureDropTotal != null)
+        Text('чистый картридж на этой скорости — '
+            '${fmt(r.pressureDropTotal, 1)} Па из ваших '
+            '${fmt(widget.dpAllowed, 0)}'),
       Text('Сопротивление: $statusText',
           style: TextStyle(
               color: _severityColor(severity), fontWeight: FontWeight.w600)),

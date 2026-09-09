@@ -61,7 +61,7 @@ class _HomeScreenState extends State<HomeScreen> {
   /// Справочник пыли (#23): то же двухслойное хранилище.
   final CatalogStore<DustType> _dust = createDustCatalog();
 
-  /// Настройки приложения (#26): константа конструкции C.
+  /// Настройки приложения (#117): предельная удельная нагрузка.
   final AppSettings _settings = AppSettings.production();
 
   /// «База» карточек продукта (#80): то же двухслойное хранилище.
@@ -171,7 +171,7 @@ class _HomeScreenState extends State<HomeScreen> {
         key: _calcKey,
         modes: kModes,
         bus: _bus,
-        constructionCFor: _settings.cFor,
+        velocityCeiling: () => _settings.velocityCeiling,
         cards: _cards,
         sizePhotos: _sizePhotos,
         materials: _materials,

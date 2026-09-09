@@ -6,7 +6,6 @@ import '../data/material.dart';
 import '../data/param_bus.dart';
 import '../data/product_card.dart';
 import '../data/size_photo_store.dart';
-import '../engine/calculator.dart';
 import 'fields.dart';
 import 'mode_screen.dart';
 
@@ -16,8 +15,8 @@ import 'mode_screen.dart';
 /// Все [ModeScreen] живут одновременно в [IndexedStack]: размерные поля
 /// и водящее поле тройки β ↔ A ↔ N локальны для формы и не теряются при
 /// переключении; условия задачи синхронизируются через [ParamBus]
-/// (разделение ключей — там же). Константа конструкции C берётся для
-/// выбранной формы через [constructionCFor].
+/// (разделение ключей — там же). Предельная удельная нагрузка берётся
+/// из настроек через [velocityCeiling] (#117).
 ///
 /// Селектор — по ширине, не по счёту форм: [SegmentedButton], если все
 /// подписи помещаются в доступную ширину без усечения, иначе
@@ -32,9 +31,9 @@ class CalcScreen extends StatefulWidget {
 
   final ParamBus bus;
 
-  /// Константа конструкции C для формы (настройки, #26): геттер,
-  /// чтобы перерасчёт брал актуальное значение.
-  final double Function(FilterShape shape) constructionCFor;
+  /// Предельная удельная нагрузка (настройки, #117): геттер, чтобы
+  /// перерасчёт брал актуальное значение.
+  final double Function() velocityCeiling;
 
   /// «База» карточек продукта (#80); null — секция карточки скрыта.
   final CatalogStore<ProductCard>? cards;
@@ -56,7 +55,7 @@ class CalcScreen extends StatefulWidget {
     super.key,
     required this.modes,
     required this.bus,
-    required this.constructionCFor,
+    required this.velocityCeiling,
     this.cards,
     this.materials,
     this.dust,
@@ -186,8 +185,7 @@ class CalcScreenState extends State<CalcScreen> {
                   bus: widget.bus,
                   initialValues: _pendingValues.remove(i),
                   initialCardName: _pendingCardNames.remove(i),
-                  constructionC: () =>
-                      widget.constructionCFor(widget.modes[i].shape),
+                  velocityCeiling: widget.velocityCeiling,
                   cards: widget.cards,
                   materials: widget.materials,
                   dust: widget.dust,

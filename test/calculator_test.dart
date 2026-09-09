@@ -22,6 +22,7 @@ void main() {
       dIn: 260,
       beta: 7,
       thickness: 0.6,
+      kEff: 1,
       gap: 2,
       flow: 3000,
     ));
@@ -65,6 +66,7 @@ void main() {
       dIn: 260,
       targetArea: 10,
       thickness: 0.6,
+      kEff: 1,
       gap: 2,
       flow: 800,
     ));
@@ -105,6 +107,7 @@ void main() {
       dInBottom: 135.47,
       beta: 3,
       thickness: 0.6,
+      kEff: 1,
       gap: 2,
       flow: 300,
     ));
@@ -146,6 +149,7 @@ void main() {
       dInBottom: 135.47,
       targetArea: 5.39,
       thickness: 0.6,
+      kEff: 1,
       gap: 2,
       flow: 350,
     ));
@@ -557,7 +561,8 @@ void main() {
         aggressive: true,
         chemResistant: false,
       ));
-      expect(r.pressureStatus, CheckStatus.notApplicable);
+      // C=12 (новое умолчание): ΔP₀ картриджа ≈ 30.8 < 150 → в допуске.
+      expect(r.pressureStatus, CheckStatus.ok);
       expect(r.velocityStatus, CheckStatus.notApplicable);
       expect(r.hMaxStatus, CheckStatus.warning);
       expect(r.temperatureStatus, CheckStatus.notApplicable);
@@ -589,8 +594,8 @@ void main() {
       expect(r.pressureDropTotal, isNull);
       expect(r.areaRequired, isNull);
       // v_доп от расхода не зависит
-      expect(r.velocityAllowed, closeTo(0.9966520731393252, eps));
-      expect(r.flowMax, closeTo(592.7862683843003, eps));
+      expect(r.velocityAllowed, closeTo(1.0, eps));
+      expect(r.flowMax, closeTo(535.299786078195, eps));
       expect(r.mediaMass, closeTo(1.78433262026065, eps));
       expect(r.pressureStatus, CheckStatus.unknown);
       expect(r.velocityStatus, CheckStatus.unknown);
@@ -610,8 +615,7 @@ void main() {
       ));
       expect(r.filtrationSpeed, isNotNull);
       expect(r.pressureDropMedia, isNull);
-      expect(r.pressureDropConstruction,
-          closeTo(135 * 1.0087805264340577, eps));
+      expect(r.pressureDropConstruction, closeTo(13.450407019120771, eps));
       expect(r.pressureDropTotal, isNull);
       expect(r.velocityAllowed, isNull);
       expect(r.pressureStatus, CheckStatus.unknown);

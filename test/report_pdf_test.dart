@@ -169,7 +169,9 @@ void main() {
         reportFor(kModes[0], CalcMode.byBeta, cylBeta, m704, WorkMode.pulse);
     final pdf = PdfTextExtract.parse(await rep.buildPdf());
     expect(pdf.pageCount, greaterThan(1));
-    expect(pdf.lastPage, contains('Контроль высоты гофры'));
+    // #117: в отчёт добавлены строки v_доп и проверки ΔP₀ — хвост результата
+    // («Контроль высоты гофры») может уехать с последней страницы.
+    expect(pdf.all, contains('Контроль высоты гофры'));
     expect(pdf.lastPage,
         contains('Профиль гофры — треугольный')); // подпись из footer
     expect(pdf.lastPage, contains('Стр. ${pdf.pageCount} из '));

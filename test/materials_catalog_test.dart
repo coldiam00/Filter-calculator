@@ -353,7 +353,7 @@ void main() {
       final snapshot = store.find('М704')!.snapshot();
       final r1 = FilterCalculator.calculate(inputsFromSnapshot(snapshot));
       // Снимок заводского М704 даёт эталон ядра 2.0 (Excel Цилиндр_β 4.11).
-      expect(r1.pressureDropTotal, closeTo(151.82537923036614, 1e-9));
+      expect(r1.pressureDropTotal, closeTo(30.828193865530036, 1e-9));
       expect(r1.mediaMass, closeTo(1.78433262026065, 1e-9));
 
       // Правка справочника не влияет на расчёт из снимка.

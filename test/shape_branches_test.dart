@@ -4,13 +4,14 @@ import 'dart:io';
 import 'package:filter_calculator/data/card_migration.dart';
 import 'package:filter_calculator/data/cartridge_size.dart';
 import 'package:filter_calculator/data/product_card.dart';
-import 'package:filter_calculator/data/settings_store.dart';
 import 'package:filter_calculator/engine/calculator.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Issue #87, часть B: безопасный разбор формы из JSON и обобщённое
-/// хранение константы C по формам.
+/// Issue #87, часть B: безопасный разбор формы из JSON.
+///
+/// Хранение константы C по формам изделия (бывшая часть B3) удалено
+/// в #117 (шаг 6): C снова одно фиксированное умолчание ядра.
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -82,59 +83,6 @@ void main() {
       expect(cards, hasLength(1));
       expect(cards.single.shape, 'oval'); // строка формы доехала
       expect(cards.single.shapeEnum, isNull); // недоступна в этой версии
-    });
-  });
-
-  group('константа C по формам (#87, B3)', () {
-    Directory tempDir() => Directory.systemTemp.createTempSync('settings_c_');
-    AppSettings makeSettings(Directory dir) => AppSettings(
-        fileLoader: () async => File('${dir.path}/settings.json'));
-
-    test('C при смене формы берётся из настроек этой формы', () async {
-      final s = makeSettings(tempDir());
-      await s.load();
-      await s.setConstructionC(135);
-      await s.setConstructionCFor(FilterShape.cylinder, 140);
-      await s.setConstructionCFor(FilterShape.cone, 90);
-
-      expect(s.cFor(FilterShape.cylinder), 140);
-      expect(s.cFor(FilterShape.cone), 90);
-
-      // Снятие override → запасной общий C, а не ошибка.
-      await s.setConstructionCFor(FilterShape.cone, null);
-      expect(s.cFor(FilterShape.cone), 135);
-      expect(s.cOverrideFor(FilterShape.cone), isNull);
-    });
-
-    test('формат 2.2.x (плоские ключи) подхватывается в карту', () async {
-      final dir = tempDir();
-      File('${dir.path}/settings.json').writeAsStringSync(jsonEncode({
-        'version': 1,
-        'constructionC': 135,
-        'constructionCCylinder': 142,
-        'constructionCCone': 95,
-      }));
-      final s = makeSettings(dir);
-      await s.load();
-      expect(s.cFor(FilterShape.cylinder), 142);
-      expect(s.cFor(FilterShape.cone), 95);
-      expect(s.cOverrideFor(FilterShape.cylinder), 142);
-    });
-
-    test('C формы, незнакомой этой версии, переживает load → save', () async {
-      final dir = tempDir();
-      final file = File('${dir.path}/settings.json')
-        ..writeAsStringSync(jsonEncode({
-          'version': 1,
-          'constructionC': 135,
-          'constructionCByShape': {'oval': 77},
-        }));
-      final s = makeSettings(dir);
-      await s.load();
-      // Пересохранение (любая запись настроек) не теряет чужой ключ.
-      await s.setConstructionC(136);
-      final j = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
-      expect((j['constructionCByShape'] as Map)['oval'], 77);
     });
   });
 }

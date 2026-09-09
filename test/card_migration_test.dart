@@ -81,7 +81,7 @@ void main() {
     expect(card.dustType, 'Ручной ввод');
     expect(card.workMode, WorkMode.pulse);
     expect(card.dpAllowed, 150);
-    expect(card.constructionC, 135);
+    expect(card.constructionC, 12);
 
     // Файлы фото не перемещались и не удалялись.
     for (final n in card.photos) {

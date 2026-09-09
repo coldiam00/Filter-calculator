@@ -1,5 +1,5 @@
 /// Находка №1 аудита #104: NaN через вставку из буфера в поля без
-/// строгого форматтера (справочники материалов/пыли, настройки C).
+/// строгого форматтера (справочники материалов/пыли, настройки).
 ///
 /// `double.tryParse('NaN')` возвращает NaN; сравнения с NaN всегда false,
 /// поэтому диапазонные проверки его пропускали. Дальше значение ложилось
@@ -63,12 +63,12 @@ void main() {
     });
   });
 
-  group('validateConstructionC отклоняет нефинитное C', () {
+  group('validateVelocityCeiling отклоняет нефинитную нагрузку', () {
     test('NaN не проходит валидацию', () {
-      expect(validateConstructionC(double.nan), isNotNull);
+      expect(validateVelocityCeiling(double.nan), isNotNull);
     });
     test('Infinity не проходит валидацию', () {
-      expect(validateConstructionC(double.infinity), isNotNull);
+      expect(validateVelocityCeiling(double.infinity), isNotNull);
     });
   });
 
@@ -89,14 +89,15 @@ void main() {
           nameOf: (m) => m.name,
         );
 
-    test('AppSettings.setConstructionC(NaN) — ArgumentError, файл цел', () async {
+    test('AppSettings.setVelocityCeiling(NaN) — ArgumentError, файл цел',
+        () async {
       final s = AppSettings(
           fileLoader: () async => File('${tmp.path}/settings.json'));
-      await s.setConstructionC(150);
-      // До правки: validateConstructionC(NaN) == null → NaN ложился в
+      await s.setVelocityCeiling(1.5);
+      // До правки: validateVelocityCeiling(NaN) == null → NaN ложился в
       // состояние, jsonEncode(NaN) бросал JsonUnsupportedObjectError.
-      expect(() => s.setConstructionC(double.nan), throwsArgumentError);
-      expect(s.constructionC, 150); // состояние не отравлено
+      expect(() => s.setVelocityCeiling(double.nan), throwsArgumentError);
+      expect(s.velocityCeiling, 1.5); // состояние не отравлено
     });
 
     test('catalog.add с NaN-записью отклоняется ДО мутации _items', () async {

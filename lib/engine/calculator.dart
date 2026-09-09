@@ -30,6 +30,10 @@ enum PleatStatus { unknown, ok, warning }
 /// (в Excel «НЕ ПРИМЕНИМ» / «ПЕРЕГРУЗ»). Ни один статус не блокирует расчёт.
 enum CheckStatus { unknown, ok, warning, notApplicable }
 
+/// Чем ограничена допустимая скорость v_доп (#117, шаг 4): одна из трёх
+/// величин, которые ядро сворачивает в min внутри одной формулы.
+enum VelocityLimit { pressure, dustNorm, ceiling }
+
 // --- Умолчания и пределы расчёта ---
 // Единственный источник значений по всему приложению: слои data/ui/share
 // импортируют их из ядра, а не наоборот — ядро остаётся переносимым (#117).
@@ -39,21 +43,25 @@ enum CheckStatus { unknown, ok, warning, notApplicable }
 /// не настройка — наружу не выносится (#117).
 const kDustNormFallback = 1.2;
 
-/// Универсальный потолок допустимой скорости, м/мин — применяется в обоих
-/// режимах (импульс/статика) поверх любой нормы. Отдельная величина от
-/// [kDustNormFallback]: значения совпадают (1.2) случайно.
-const kVelocityCeiling = 1.2;
+/// Предельная удельная нагрузка по умолчанию, м/мин — расход воздуха на
+/// квадратный метр фильтрующей поверхности. Параметр производства,
+/// редактируется в настройках; умолчание 1.2 — решение производства, а не
+/// разработки (#117, шаг 3).
+const kDefaultVelocityCeiling = 1.2;
 
 /// Допустимое сопротивление чистого картриджа ΔP₀ по умолчанию, Па
 /// (из паспорта установки; типично 100–250).
 const kDefaultDpAllowed = 150.0;
 
 /// Коэффициент использования площади по умолчанию.
-const kDefaultKEff = 1.0;
+/// 0.9 — измерено на двух овальных картриджах (пара k_eff = 0.9 и C = 12
+/// из одного замера); для цилиндра прямых данных нет (#36, #117).
+const kDefaultKEff = 0.9;
 
-/// Константа конструкции C по умолчанию, Па на м/мин — Excel Материалы!D26.
-/// ПРЕДВАРИТЕЛЬНОЕ значение, подлежит калибровке (#36).
-const kDefaultConstructionC = 135.0;
+/// Константа конструкции C по умолчанию, Па на м/мин.
+/// 12 — измерено на двух овальных картриджах (пара k_eff = 0.9 и C = 12
+/// из одного замера); для цилиндра прямых данных нет (#36, #117).
+const kDefaultConstructionC = 12.0;
 
 /// Входные параметры расчёта.
 ///
@@ -145,8 +153,13 @@ class CalcInputs {
 
   /// Константа конструкции C, Па на м/мин — одна на всё приложение.
   /// Параметр расчёта; ядро не читает файлы/настройки.
-  /// Значение по умолчанию — Excel Материалы!D26.
+  /// Значение по умолчанию — [kDefaultConstructionC].
   final double constructionC;
+
+  /// Предельная удельная нагрузка (потолок допустимой скорости), м/мин.
+  /// Параметр производства (#117, шаг 3); редактируется в настройках, в ядро
+  /// приходит готовым значением. Умолчание — [kDefaultVelocityCeiling].
+  final double velocityCeiling;
 
   const CalcInputs({
     required this.shape,
@@ -177,6 +190,7 @@ class CalcInputs {
     this.tMax,
     this.chemResistant,
     this.constructionC = kDefaultConstructionC,
+    this.velocityCeiling = kDefaultVelocityCeiling,
   });
 }
 
@@ -236,6 +250,21 @@ class CalcResult {
 
   /// Допустимая скорость v_доп, м/мин — из допуска ΔP₀ и нормы по пыли.
   final double? velocityAllowed;
+
+  /// Кандидат по ΔP₀ (byPressure), м/мин — одна из трёх величин, из которых
+  /// v_доп выбирает минимум (#117, шаг 4). null — проницаемость не задана.
+  final double? velocityByPressure;
+
+  /// Кандидат по норме пыли, м/мин — применяется только в импульсном режиме;
+  /// в статическом null (норма не применяется). При невыбранном типе пыли —
+  /// запасная норма [kDustNormFallback] (#117, шаг 4).
+  final double? velocityByDustNorm;
+
+  /// Кандидат-потолок: предельная удельная нагрузка, м/мин (#117, шаг 3).
+  final double? velocityCeiling;
+
+  /// Что из трёх ограничило v_доп; null — скорость не считается (#117, шаг 4).
+  final VelocityLimit? velocityLimit;
 
   /// ΔP₀ полотна = 200·(v·1000/60)/P, Па.
   final double? pressureDropMedia;
@@ -302,6 +331,10 @@ class CalcResult {
     this.areaEff,
     this.filtrationSpeed,
     this.velocityAllowed,
+    this.velocityByPressure,
+    this.velocityByDustNorm,
+    this.velocityCeiling,
+    this.velocityLimit,
     this.pressureDropMedia,
     this.pressureDropConstruction,
     this.pressureDropTotal,
@@ -358,7 +391,8 @@ class FilterCalculator {
         !fin(i.mediaDensity) ||
         !fin(i.hMax) ||
         !fin(i.tMax) ||
-        !fin(i.constructionC)) {
+        !fin(i.constructionC) ||
+        !fin(i.velocityCeiling)) {
       errors.add('ОШИБКА: значение вне диапазона конечных чисел');
       return CalcResult(errors: errors, warnings: warnings);
     }
@@ -583,16 +617,38 @@ class FilterCalculator {
 
     // --- Допустимая скорость v_доп ---
     // Excel Цилиндр_β!D26 — импульс: min(по допуску ΔP₀, норма пыли);
-    // статика: только ΔP₀; сверху потолок kVelocityCeiling м/мин.
+    // статика: только ΔP₀; сверху потолок скорости (параметр производства).
     // Тип пыли не найден (dustNorm == null) → подставляем kDustNormFallback.
+    // Все три кандидата выдаются наружу полями CalcResult (#117, шаг 4) —
+    // UI не пересчитывает их, чтобы не плодить второй источник истины.
     double? velocityAllowed;
+    double? velocityByPressure;
+    double? velocityByDustNorm;
+    double? velocityCeiling;
+    VelocityLimit? velocityLimit;
     final p = i.permeability;
     if (p != null && p > 0) {
-      final byPressure = i.dpAllowed / (200000 / (60 * p) + i.constructionC);
-      final vAllowed = i.workMode == WorkMode.pulse
-          ? math.min(byPressure, i.dustNorm ?? kDustNormFallback)
-          : byPressure;
-      velocityAllowed = math.min(vAllowed, kVelocityCeiling);
+      velocityByPressure = i.dpAllowed / (200000 / (60 * p) + i.constructionC);
+      final dustNormLimit = i.workMode == WorkMode.pulse
+          ? (i.dustNorm ?? kDustNormFallback)
+          : null;
+      velocityByDustNorm = dustNormLimit;
+      velocityCeiling = i.velocityCeiling;
+      // Минимум по применимым кандидатам — та же последовательность
+      // math.min, что и прежде (побитово не меняется).
+      var vAllowed = velocityByPressure;
+      if (dustNormLimit != null) vAllowed = math.min(vAllowed, dustNormLimit);
+      velocityAllowed = math.min(vAllowed, velocityCeiling);
+      // Причина: итог это ровно один из кандидатов (результат math.min),
+      // сравнение по биту точное. При равенстве приоритет — потолок, затем
+      // норма пыли, затем ΔP₀ (потолок — жёсткий предел).
+      if (velocityAllowed == velocityCeiling) {
+        velocityLimit = VelocityLimit.ceiling;
+      } else if (dustNormLimit != null && velocityAllowed == dustNormLimit) {
+        velocityLimit = VelocityLimit.dustNorm;
+      } else {
+        velocityLimit = VelocityLimit.pressure;
+      }
     }
 
     // --- Аддитивная модель сопротивления чистого картриджа ---
@@ -696,6 +752,10 @@ class FilterCalculator {
       areaEff: areaEff,
       filtrationSpeed: filtrationSpeed,
       velocityAllowed: velocityAllowed,
+      velocityByPressure: velocityByPressure,
+      velocityByDustNorm: velocityByDustNorm,
+      velocityCeiling: velocityCeiling,
+      velocityLimit: velocityLimit,
       pressureDropMedia: pressureDropMedia,
       pressureDropConstruction: pressureDropConstruction,
       pressureDropTotal: pressureDropTotal,

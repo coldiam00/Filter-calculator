@@ -71,7 +71,7 @@ void main() {
           key: key,
           modes: kModes,
           bus: ParamBus(),
-          constructionCFor: (_) => 135,
+          velocityCeiling: () => 1.2,
           cards: store,
         ),
       ),
