@@ -11,12 +11,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
-import '../engine/calculator.dart' show FilterShape;
+import '../engine/calculator.dart' show FilterShape, kDefaultConstructionC;
 import 'atomic_write.dart';
-
-/// Значение C по умолчанию — Excel 4.11, лист «Материалы», ячейка D26.
-/// ПРЕДВАРИТЕЛЬНОЕ, подлежит калибровке (см. экран «Настройки»).
-const kDefaultConstructionC = 135.0;
 
 /// Допустимый диапазон константы конструкции (задание #26).
 const kMinConstructionC = 50.0;

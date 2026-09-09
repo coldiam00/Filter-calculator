@@ -5,6 +5,7 @@
 /// различающихся вдвое.
 library;
 
+import '../engine/calculator.dart' show kDustNormFallback;
 import 'material.dart' show Provenance, ProvenanceMark;
 
 /// Тип пыли / процесс — запись справочника.
@@ -54,11 +55,8 @@ class DustType {
   DustType copy() => DustType.fromJson(toJson());
 }
 
-/// Безопасный отказ справочника пыли: тип не найден → потолок 1.2 м/мин,
-/// а не снятие ограничения (Excel Цилиндр_β!D26).
-const kDustNormFallback = 1.2;
-
-/// Норма скорости для типа пыли [name]; неизвестный/незаданный тип → 1.2.
+/// Норма скорости для типа пыли [name]; неизвестный/незаданный тип →
+/// запасная норма [kDustNormFallback].
 double dustNormOr(Iterable<DustType> types, String? name) {
   if (name != null) {
     final key = normalizeDustName(name);

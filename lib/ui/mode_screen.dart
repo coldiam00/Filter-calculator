@@ -728,11 +728,12 @@ class _ModeScreenState extends State<ModeScreen>
       material: _selectedMaterial?.snapshot() ?? kFactoryM704Snapshot,
       dustType: _dustTypeName ?? 'Ручной ввод',
       workMode: _workMode,
-      dpAllowed: _values['dpAllowed'] ?? 150,
+      dpAllowed: _values['dpAllowed'] ?? kDefaultDpAllowed,
       gasTemperature: _values['gasTemperature'],
       aggressive: _aggressive,
       constructionC:
-          _constructionCOverride ?? widget.constructionC?.call() ?? 135,
+          _constructionCOverride ?? widget.constructionC?.call() ??
+              kDefaultConstructionC,
       photos: photos,
       comment: comment,
       // #106: перезапись существующей карточки — та же карточка, id
