@@ -8,7 +8,8 @@ library;
 
 import 'dart:math' as math;
 
-import '../engine/calculator.dart' show FilterShape, WorkMode;
+import '../engine/calculator.dart'
+    show FilterShape, WorkMode, kDefaultConstructionC, kDefaultDpAllowed;
 import 'material.dart';
 
 /// Генератор идентификаторов карточек (#106): модульный, чтобы две
@@ -145,10 +146,10 @@ class ProductCard {
     this.material = kFactoryM704Snapshot,
     this.dustType = 'Ручной ввод',
     this.workMode = WorkMode.pulse,
-    this.dpAllowed = 150,
+    this.dpAllowed = kDefaultDpAllowed,
     this.gasTemperature,
     this.aggressive = false,
-    this.constructionC = 135,
+    this.constructionC = kDefaultConstructionC,
     this.photos = const [],
     this.comment,
     String? id,
@@ -223,10 +224,11 @@ class ProductCard {
         workMode: (j['workMode'] as String?) == 'static'
             ? WorkMode.static_
             : WorkMode.pulse,
-        dpAllowed: (j['dpAllowed'] as num?)?.toDouble() ?? 150,
+        dpAllowed: (j['dpAllowed'] as num?)?.toDouble() ?? kDefaultDpAllowed,
         gasTemperature: (j['gasTemperature'] as num?)?.toDouble(),
         aggressive: j['aggressive'] as bool? ?? false,
-        constructionC: (j['constructionC'] as num?)?.toDouble() ?? 135,
+        constructionC: (j['constructionC'] as num?)?.toDouble() ??
+            kDefaultConstructionC,
         photos: (j['photos'] as List?)?.cast<String>() ?? const [],
         comment: j['comment'] as String?,
         id: j['id'] as String?,

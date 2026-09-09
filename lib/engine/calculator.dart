@@ -30,6 +30,31 @@ enum PleatStatus { unknown, ok, warning }
 /// (в Excel «НЕ ПРИМЕНИМ» / «ПЕРЕГРУЗ»). Ни один статус не блокирует расчёт.
 enum CheckStatus { unknown, ok, warning, notApplicable }
 
+// --- Умолчания и пределы расчёта ---
+// Единственный источник значений по всему приложению: слои data/ui/share
+// импортируют их из ядра, а не наоборот — ядро остаётся переносимым (#117).
+
+/// Запасная норма скорости фильтрации, м/мин — когда тип пыли не найден
+/// в справочнике (Excel Цилиндр_β!D26). Защита от отсутствующих данных,
+/// не настройка — наружу не выносится (#117).
+const kDustNormFallback = 1.2;
+
+/// Универсальный потолок допустимой скорости, м/мин — применяется в обоих
+/// режимах (импульс/статика) поверх любой нормы. Отдельная величина от
+/// [kDustNormFallback]: значения совпадают (1.2) случайно.
+const kVelocityCeiling = 1.2;
+
+/// Допустимое сопротивление чистого картриджа ΔP₀ по умолчанию, Па
+/// (из паспорта установки; типично 100–250).
+const kDefaultDpAllowed = 150.0;
+
+/// Коэффициент использования площади по умолчанию.
+const kDefaultKEff = 1.0;
+
+/// Константа конструкции C по умолчанию, Па на м/мин — Excel Материалы!D26.
+/// ПРЕДВАРИТЕЛЬНОЕ значение, подлежит калибровке (#36).
+const kDefaultConstructionC = 135.0;
+
 /// Входные параметры расчёта.
 ///
 /// Единицы: размеры — мм, площадь — м², расход — м³/ч,
@@ -88,7 +113,8 @@ class CalcInputs {
   final WorkMode workMode;
 
   /// Норма скорости по типу пыли, м/мин (снимок справочника пыли;
-  /// null — тип пыли не найден, подставляется потолок 1.2).
+  /// null — тип пыли не найден, подставляется запасная норма
+  /// [kDustNormFallback]).
   final double? dustNorm;
 
   /// Допустимое сопротивление чистого картриджа ΔP₀, Па
@@ -137,12 +163,12 @@ class CalcInputs {
     this.pleatDensity,
     this.thickness = 0.6,
     this.capsHeight = 35,
-    this.kEff = 1.0,
+    this.kEff = kDefaultKEff,
     this.gap = 2.0,
     this.flow = 0,
     this.workMode = WorkMode.pulse,
     this.dustNorm,
-    this.dpAllowed = 150,
+    this.dpAllowed = kDefaultDpAllowed,
     this.gasTemperature,
     this.aggressive = false,
     this.permeability,
@@ -150,7 +176,7 @@ class CalcInputs {
     this.hMax,
     this.tMax,
     this.chemResistant,
-    this.constructionC = 135,
+    this.constructionC = kDefaultConstructionC,
   });
 }
 
@@ -557,16 +583,16 @@ class FilterCalculator {
 
     // --- Допустимая скорость v_доп ---
     // Excel Цилиндр_β!D26 — импульс: min(по допуску ΔP₀, норма пыли);
-    // статика: только ΔP₀; сверху потолок 1.2 м/мин.
-    // Тип пыли не найден (dustNorm == null) → подставляем 1.2.
+    // статика: только ΔP₀; сверху потолок kVelocityCeiling м/мин.
+    // Тип пыли не найден (dustNorm == null) → подставляем kDustNormFallback.
     double? velocityAllowed;
     final p = i.permeability;
     if (p != null && p > 0) {
       final byPressure = i.dpAllowed / (200000 / (60 * p) + i.constructionC);
       final vAllowed = i.workMode == WorkMode.pulse
-          ? math.min(byPressure, i.dustNorm ?? 1.2)
+          ? math.min(byPressure, i.dustNorm ?? kDustNormFallback)
           : byPressure;
-      velocityAllowed = math.min(vAllowed, 1.2);
+      velocityAllowed = math.min(vAllowed, kVelocityCeiling);
     }
 
     // --- Аддитивная модель сопротивления чистого картриджа ---

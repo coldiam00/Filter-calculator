@@ -96,7 +96,7 @@ const kDpAllowedField = FieldDef(
       'Из паспорта установки или по возможностям вентилятора. Типично '
       '100–250 Па. Это сопротивление картриджа целиком — вводится как есть, '
       'пересчитывать не нужно',
-  defaultValue: 150,
+  defaultValue: kDefaultDpAllowed,
 );
 
 /// Температура газа: единственное НЕОБЯЗАТЕЛЬНОЕ поле (пусто легально —
@@ -253,14 +253,14 @@ class ModeDef {
       pleatDensity: calcMode == CalcMode.byDensity ? v('pleatDensity') : null,
       thickness: v('thickness', 0.6),
       capsHeight: v('capsHeight', 35),
-      kEff: v('kEff', 1.0),
+      kEff: v('kEff', kDefaultKEff),
       gap: v('gap', 2.0),
       flow: v('flow'),
-      constructionC: constructionC ?? 135, // Excel Материалы!D26
+      constructionC: constructionC ?? kDefaultConstructionC, // Excel Материалы!D26
       // Условия задачи (#28); умолчания совпадают с ядром 2.0.
       workMode: workMode ?? WorkMode.pulse,
       dustNorm: dustNorm,
-      dpAllowed: v('dpAllowed', 150),
+      dpAllowed: v('dpAllowed', kDefaultDpAllowed),
       gasTemperature: values['gasTemperature'], // пусто легально
       aggressive: aggressive ?? false,
       permeability: material?.perm,
@@ -318,7 +318,7 @@ const _kEff = FieldDef(
   label: 'Коэфф. использования площади (k_eff)',
   unit: '—',
   hint: 'Мёртвые зоны у крышек и корней гофр; обычно 0.85–0.95',
-  defaultValue: 1.0,
+  defaultValue: kDefaultKEff,
 );
 const _gap = FieldDef(
   key: 'gap',

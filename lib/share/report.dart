@@ -493,8 +493,8 @@ class ReportBuilder {
       gasTemperature == null ? '—' : '${_num(gasTemperature!, 0)} °C'
     ));
     rows.add(('Среда', aggressive ? 'агрессивная' : 'обычная'));
-    rows.add(('Допустимое ΔP₀', '${_num(dpAllowed ?? 150, 0)} Па'));
-    rows.add(('Константа C', '${_num(constructionC ?? 135, 1)} Па/(м/мин)'));
+    rows.add(('Допустимое ΔP₀', '${_num(dpAllowed ?? kDefaultDpAllowed, 0)} Па'));
+    rows.add(('Константа C', '${_num(constructionC ?? kDefaultConstructionC, 1)} Па/(м/мин)'));
     return rows;
   }
 
@@ -520,7 +520,7 @@ class ReportBuilder {
         };
 
     String f(double? v, [int d = 2]) => v == null ? '—' : _num(v, d);
-    final c = _num(constructionC ?? 135, 1);
+    final c = _num(constructionC ?? kDefaultConstructionC, 1);
 
     return [
       ('Высота гофры (H)', '${f(r.pleatHeight)} мм'),
@@ -571,7 +571,7 @@ class ReportBuilder {
       ('ΔP₀ полотна', '${f(r.pressureDropMedia, 1)} Па'),
       ('ΔP₀ конструкции (C=$c)', '${f(r.pressureDropConstruction, 1)} Па'),
       ('ΔP₀ картриджа — итого', '${f(r.pressureDropTotal, 1)} Па'),
-      ('Допуск ΔP₀', '${_num(dpAllowed ?? 150, 0)} Па'),
+      ('Допуск ΔP₀', '${_num(dpAllowed ?? kDefaultDpAllowed, 0)} Па'),
       ('Масса полотна', '${f(r.mediaMass, 3)} кг'),
       ('Контроль скорости', controlStatusText(r.velocityStatus)),
       ('Контроль гофрировки', pleatStatus().isEmpty ? '—' : pleatStatus()),
