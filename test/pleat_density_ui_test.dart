@@ -93,6 +93,12 @@ void main() {
         'pleatCount': ('59', '59'),
         'pleatDensity': ('8.35', '59'),
       },
+      'Овал': {
+        'beta': ('7', '189'),
+        'targetArea': ('10', '207'),
+        'pleatCount': ('125', '125'),
+        'pleatDensity': ('10', '103'),
+      },
     };
 
     for (final m in kModes) {

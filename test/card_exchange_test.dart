@@ -238,7 +238,7 @@ void main() {
 
     test('незнакомая форма импортируется и остаётся недоступной', () async {
       final unknown = ProductCard(
-          name: 'Овал', modeIndex: 0, shape: 'oval', values: const {});
+          name: 'Будущая форма', modeIndex: 0, shape: 'obround', values: const {});
       final s = store();
       await s.load();
       final report = await mergeCardExchange(

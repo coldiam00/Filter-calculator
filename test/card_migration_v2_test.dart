@@ -145,18 +145,18 @@ void main() {
 
     test('неизвестная форма: чтение не падает, карточка не пропадает, '
         'но не открывается ни на одной вкладке (#63)', () {
-      // Карточка из будущей версии (овал) — shape неизвестен этой сборке.
+      // Карточка из будущей версии (обround) — shape неизвестен этой сборке.
       final json = legacyJson(0)
         ..['formatVersion'] = 2
-        ..['shape'] = 'oval'
+        ..['shape'] = 'obround'
         ..['entry'] = 'beta';
       final c = ProductCard.fromJson(json); // не бросает
-      expect(c.shape, 'oval'); // строка сохранена (round-trip не теряет)
+      expect(c.shape, 'obround'); // строка сохранена (round-trip не теряет)
       expect(c.shapeEnum, isNull);
       // Ни одна вкладка её не принимает (как в фильтре _shapeCards).
       expect(kModes.any((m) => m.shape == c.shapeEnum), isFalse);
       // Обратная запись сохраняет неизвестное значение.
-      expect(c.toJson()['shape'], 'oval');
+      expect(c.toJson()['shape'], 'obround');
     });
   });
 }

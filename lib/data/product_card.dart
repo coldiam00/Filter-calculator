@@ -97,6 +97,7 @@ class ProductCard {
   FilterShape? get shapeEnum => switch (shape) {
         'cylinder' => FilterShape.cylinder,
         'cone' => FilterShape.cone,
+        'oval' => FilterShape.oval,
         _ => null,
       };
 

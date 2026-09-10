@@ -26,7 +26,7 @@ void main() {
         };
 
     test('типоразмер с незнакомым shape не бросает исключение', () {
-      final s = CartridgeSize.fromJson(sizeJson('oval'));
+      final s = CartridgeSize.fromJson(sizeJson('obround'));
       expect(s.shape, isNull); // недоступна в этой версии
       expect(s.name, 'ФВ-450'); // запись не потеряна
       // Размеры не подставляются в расчёт, валидация — понятная ошибка.
@@ -49,11 +49,11 @@ void main() {
       final c = ProductCard.fromJson({
         'name': 'Карточка из будущего',
         'modeIndex': 0,
-        'shape': 'oval',
+        'shape': 'obround',
         'entry': 'beta',
         'values': <String, dynamic>{'height': 600},
       });
-      expect(c.shape, 'oval'); // строка сохранена как есть
+      expect(c.shape, 'obround'); // строка сохранена как есть
       expect(c.shapeEnum, isNull); // недоступна в этой версии
     });
 
@@ -64,7 +64,7 @@ void main() {
       final dir = Directory.systemTemp.createTempSync('migration_shape_');
       final sizesFile = File('${dir.path}/sizes.json')
         ..writeAsStringSync(jsonEncode({
-          'items': [sizeJson('oval')],
+          'items': [sizeJson('obround')],
         }));
       final cardsFile = File('${dir.path}/cards.json');
 
@@ -81,7 +81,7 @@ void main() {
           .map((e) => ProductCard.fromJson(e as Map<String, dynamic>))
           .toList();
       expect(cards, hasLength(1));
-      expect(cards.single.shape, 'oval'); // строка формы доехала
+      expect(cards.single.shape, 'obround'); // строка формы доехала
       expect(cards.single.shapeEnum, isNull); // недоступна в этой версии
     });
   });

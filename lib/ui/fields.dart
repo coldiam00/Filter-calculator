@@ -52,6 +52,11 @@ const kPleatGroupKeys = {'beta', 'targetArea', 'pleatCount', 'pleatDensity'};
 /// привязан именно к трём ключам.
 const kPleatTrioKeys = {'beta', 'targetArea', 'pleatCount'};
 
+/// Ключи полей, где пусто легально (необязательные): измеренный периметр
+/// овала (#119). Не входят в обязательные поля; контроллер стартует пустым,
+/// пусто → ядро считает наружный периметр по Раманужану.
+const kOptionalFieldKeys = {'pOutMeasured'};
+
 /// Относительный допуск проверки соседней floor-ступени (#63): ровно
 /// 1e-9. Проверено ревизией: снимает дрейф полностью и не меняет N
 /// ни на одном из 20 000 случайных вводов; бо́льшие допуски искажают
@@ -127,7 +132,9 @@ Set<String> requiredInputKeys(ModeDef mode, {String? driving}) {
   final drive = driving ?? mode.defaultDrivingKey;
   return {
     for (final f in mode.fields)
-      if (!kPleatGroupKeys.contains(f.key) || f.key == drive) f.key,
+      if ((!kPleatGroupKeys.contains(f.key) || f.key == drive) &&
+          !kOptionalFieldKeys.contains(f.key))
+        f.key,
     kDpAllowedField.key,
   };
 }
@@ -234,21 +241,71 @@ class ModeDef {
     // Развилка по форме — switch без default (#87): новая форма в
     // FilterShape — ошибка компиляции здесь, а не «все диаметры null»
     // с падением ядра на null-check в проде.
-    final (dOut, dIn, dOutTop, dOutBottom, dInBottom) = switch (shape) {
-      FilterShape.cylinder => (v('dOut'), v('dIn'), null, null, null),
-      FilterShape.cone =>
-        (null, null, v('dOutTop'), v('dOutBottom'), v('dInBottom')),
+    final ({
+      double? dOut,
+      double? dIn,
+      double? dOutTop,
+      double? dOutBottom,
+      double? dInBottom,
+      double? aOut,
+      double? bOut,
+      double? aIn,
+      double? bIn,
+      double? pOutMeasured,
+    }) geo = switch (shape) {
+      FilterShape.cylinder => (
+          dOut: v('dOut'),
+          dIn: v('dIn'),
+          dOutTop: null,
+          dOutBottom: null,
+          dInBottom: null,
+          aOut: null,
+          bOut: null,
+          aIn: null,
+          bIn: null,
+          pOutMeasured: null,
+        ),
+      FilterShape.cone => (
+          dOut: null,
+          dIn: null,
+          dOutTop: v('dOutTop'),
+          dOutBottom: v('dOutBottom'),
+          dInBottom: v('dInBottom'),
+          aOut: null,
+          bOut: null,
+          aIn: null,
+          bIn: null,
+          pOutMeasured: null,
+        ),
+      FilterShape.oval => (
+          dOut: null,
+          dIn: null,
+          dOutTop: null,
+          dOutBottom: null,
+          dInBottom: null,
+          aOut: v('aOut'),
+          bOut: v('bOut'),
+          aIn: v('aIn'),
+          bIn: v('bIn'),
+          // Пусто легально: raw-null (не v() — у неё fallback-умолчание).
+          pOutMeasured: values['pOutMeasured'],
+        ),
     };
 
     return CalcInputs(
       shape: shape,
       mode: calcMode,
       height: v('height'),
-      dOut: dOut,
-      dIn: dIn,
-      dOutTop: dOutTop,
-      dOutBottom: dOutBottom,
-      dInBottom: dInBottom,
+      dOut: geo.dOut,
+      dIn: geo.dIn,
+      dOutTop: geo.dOutTop,
+      dOutBottom: geo.dOutBottom,
+      dInBottom: geo.dInBottom,
+      aOut: geo.aOut,
+      bOut: geo.bOut,
+      aIn: geo.aIn,
+      bIn: geo.bIn,
+      pOutMeasured: geo.pOutMeasured,
       beta: calcMode == CalcMode.byBeta ? v('beta') : null,
       targetArea: calcMode == CalcMode.byArea ? v('targetArea') : null,
       pleatCount: calcMode == CalcMode.byN ? v('pleatCount').round() : null,
@@ -394,6 +451,53 @@ const _dInBottom = FieldDef(
   defaultValue: 135.47,
 );
 
+// --- Поля овала (#119) ---
+
+const _aOut = FieldDef(
+  key: 'aOut',
+  label: 'A — большая ось, наружная',
+  unit: 'мм',
+  hint: 'Наружный габарит пакета гофр по длинной оси. Размер ПОЛОТНА, '
+      'не крышки и не фланца: у Camfil круглое полотно ⌀324 стоит в '
+      'квадратном фланце 362×406, у Nordic GT в одной табличке два '
+      'наружных числа — фланец ⌀352 и полотно ⌀324',
+  defaultValue: 365,
+);
+const _bOut = FieldDef(
+  key: 'bOut',
+  label: 'B — малая ось, наружная',
+  unit: 'мм',
+  hint: 'Наружный габарит пакета гофр по короткой оси. Размер полотна, '
+      'не крышки и не фланца',
+  defaultValue: 289,
+);
+const _aIn = FieldDef(
+  key: 'aIn',
+  label: 'A_in — большая ось по корням складок',
+  unit: 'мм',
+  hint: 'По КОРНЯМ СКЛАДОК, а не по каталожной сердцевине: каталожный '
+      'внутренний размер даётся по сердцевине под подложкой — у DFO отступ '
+      '43 мм против 38.1 мм реальной высоты гофры, завышение площади на 13 %',
+  defaultValue: 288.8,
+);
+const _bIn = FieldDef(
+  key: 'bIn',
+  label: 'B_in — малая ось по корням складок',
+  unit: 'мм',
+  hint: 'По корням складок, а не по каталожной сердцевине (см. подсказку A_in)',
+  defaultValue: 212.8,
+);
+const _pOutMeasured = FieldDef(
+  key: 'pOutMeasured',
+  label: 'P измеренный (необязательно)',
+  unit: 'мм',
+  hint: 'Обмерьте наружный контур гибкой лентой ПО НАРУЖНОЙ ПОВЕРХНОСТИ '
+      'пакета гофр (по вершинам складок) в любом месте по высоте и введите '
+      'длину. Пусто — периметр считается по Раманужану (эллипс, как у '
+      'Donaldson DFO); измеренный периметр точнее и перекрывает формулу',
+  defaultValue: 0,
+);
+
 // --- Поля тройки гофрировки (#63): β ↔ A ↔ N на одном экране ---
 
 FieldDef _beta(String hint, double def) => FieldDef(
@@ -491,6 +595,36 @@ final List<ModeDef> kModes = [
       _kEff,
       _gap,
       _flow(300),
+    ],
+  ),
+  ModeDef(
+    title: 'Овал',
+    shortTitle: 'Овал',
+    shape: FilterShape.oval,
+    mode: CalcMode.byBeta,
+    fields: [
+      _heightCyl(660),
+      _aOut,
+      _bOut,
+      _aIn,
+      _bIn,
+      _pOutMeasured,
+      _beta(
+          'Заданное H/W. Для импульсной очистки оптимум 1.5–3; на плотной '
+          'гофре встречается 6–7 (у Donaldson DFO — до 13.5)',
+          7),
+      _targetArea(17.7),
+      _pleatCount,
+      _pleatDensity(
+          'Посчитайте гофры на участке 10 см в любом месте наружной '
+          'поверхности гибкой лентой — у овала плотность по высоте не '
+          'меняется (в отличие от конуса). Точнее — посчитать на 20–30 см '
+          'и разделить'),
+      _thickness,
+      _capsHeightCyl,
+      _kEff,
+      _gap,
+      _flow(3000),
     ],
   ),
 ];

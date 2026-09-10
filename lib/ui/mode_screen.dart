@@ -163,11 +163,15 @@ class _ModeScreenState extends State<ModeScreen>
     }
     for (final f in [...widget.mode.fields, kDpAllowedField]) {
       // Приоритет: значение из карточки > общая шина > дефолт.
-      final initial = widget.initialValues?[f.key] ??
-          widget.bus.getNum(f.key) ??
-          f.defaultValue;
-      _controllers[f.key] = TextEditingController(text: _toText(initial))
-        ..addListener(() => _onFieldChanged(f.key));
+      // Необязательное поле (pOutMeasured) без дефолта: пусто легально.
+      final initial = kOptionalFieldKeys.contains(f.key)
+          ? (widget.initialValues?[f.key] ?? widget.bus.getNum(f.key))
+          : (widget.initialValues?[f.key] ??
+              widget.bus.getNum(f.key) ??
+              f.defaultValue);
+      _controllers[f.key] =
+          TextEditingController(text: initial == null ? '' : _toText(initial))
+            ..addListener(() => _onFieldChanged(f.key));
     }
     // Температура газа — единственное необязательное поле: пусто легально.
     final gt = widget.initialValues?['gasTemperature'] ??
@@ -943,7 +947,8 @@ class _ModeScreenState extends State<ModeScreen>
     final orphans = _draftPhotos;
     setState(() {
       for (final f in [...widget.mode.fields, kDpAllowedField]) {
-        _controllers[f.key]?.text = _toText(f.defaultValue);
+        _controllers[f.key]?.text =
+            kOptionalFieldKeys.contains(f.key) ? '' : _toText(f.defaultValue);
       }
       _controllers['gasTemperature']?.text = '';
       _workMode = WorkMode.pulse;
@@ -971,6 +976,7 @@ class _ModeScreenState extends State<ModeScreen>
 
   static const _geometryKeys = {
     'height', 'dOut', 'dIn', 'dOutTop', 'dOutBottom', 'dInBottom', 'capsHeight',
+    'aOut', 'bOut', 'aIn', 'bIn', 'pOutMeasured',
   };
   static const _pleatKeys = {
     'beta', 'targetArea', 'pleatCount', 'pleatDensity', 'gap', 'kEff',
@@ -1000,16 +1006,22 @@ class _ModeScreenState extends State<ModeScreen>
   }
 
   /// Опора замера плотности для строки факта (#94): « (на ⌀400)» для
-  /// цилиндра, « (у нижней крышки, ⌀225)» для конуса. Диаметр — из
-  /// результата (densityRefDiameter), не вычисляется на экране.
+  /// цилиндра, « (у нижней крышки, ⌀225)» для конуса, « (на наружном
+  /// контуре)» для овала. Диаметр — из результата (densityRefDiameter),
+  /// не вычисляется на экране.
   String _densityRefSuffix(CalcResult r) {
     final d = r.densityRefDiameter;
-    if (d == null) return '';
-    final dText = _toText(d);
-    return switch (widget.mode.shape) {
-      FilterShape.cylinder => ' (на ⌀$dText)',
-      FilterShape.cone => ' (у нижней крышки, ⌀$dText)',
-    };
+    if (d != null) {
+      final dText = _toText(d);
+      return switch (widget.mode.shape) {
+        FilterShape.cylinder => ' (на ⌀$dText)',
+        FilterShape.cone => ' (у нижней крышки, ⌀$dText)',
+        FilterShape.oval => ' (на наружном контуре)',
+      };
+    }
+    // У овала диаметра нет (densityRefDiameter null) — опора наружный
+    // контур целиком.
+    return widget.mode.shape == FilterShape.oval ? ' (на наружном контуре)' : '';
   }
 
   Widget _field(FieldDef f) {
@@ -1351,6 +1363,8 @@ class _ModeScreenState extends State<ModeScreen>
         '${_fmt('height')} × ⌀${_fmt('dOut')}/${_fmt('dIn')}',
       FilterShape.cone =>
         '${_fmt('height')} × ⌀${_fmt('dOutTop')}/${_fmt('dOutBottom')}',
+      FilterShape.oval =>
+        '${_fmt('height')} × ${_fmt('aOut')}×${_fmt('bOut')}',
     };
     return _section(
       key: 'geometry',
@@ -1654,6 +1668,7 @@ class _ModeScreenState extends State<ModeScreen>
                 isCone: switch (widget.mode.shape) {
                   FilterShape.cylinder => false,
                   FilterShape.cone => true,
+                  FilterShape.oval => false,
                 },
                 mode: _drivingMode,
                 isStatic: _workMode == WorkMode.static_,

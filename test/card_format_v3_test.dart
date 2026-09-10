@@ -64,7 +64,7 @@ void main() {
         'formatVersion': 9,
         'name': 'Будущая',
         'modeIndex': 0,
-        'shape': 'oval',
+        'shape': 'obround',
         'values': <String, dynamic>{},
         'futureField': {'nested': true},
       });
