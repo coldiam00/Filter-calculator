@@ -1670,6 +1670,7 @@ class _ModeScreenState extends State<ModeScreen>
                   FilterShape.cone => true,
                   FilterShape.oval => false,
                 },
+                isOval: widget.mode.shape == FilterShape.oval,
                 mode: _drivingMode,
                 isStatic: _workMode == WorkMode.static_,
                 dpAllowed: _values['dpAllowed'],

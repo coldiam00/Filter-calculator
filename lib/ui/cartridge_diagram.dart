@@ -48,9 +48,23 @@ List<DiagramDimension> sectionDimensions(FilterShape shape) =>
           DiagramDimension('D_низ', 'dOutBottom'),
           DiagramDimension('D_in_низ', 'dInBottom'),
         ],
-      // Схема овала — часть 2 (#119): размерные линии появятся там.
-      FilterShape.oval => const [],
+      // Овал (#119, часть 2): продольное сечение подписывает только L и h —
+      // оси уходят на вид сверху, чтобы не было двух размерных линий на
+      // одну величину.
+      FilterShape.oval => const [
+          DiagramDimension('L', 'height'),
+          DiagramDimension('h', 'capsHeight'),
+        ],
     };
+
+/// Размеры вида сверху овала (#119, часть 2): наружный и внутренний
+/// контуры по обеим осям. Рисуются только для овала.
+List<DiagramDimension> ovalTopDimensions() => const [
+      DiagramDimension('A', 'aOut'),
+      DiagramDimension('A_in', 'aIn'),
+      DiagramDimension('B', 'bOut'),
+      DiagramDimension('B_in', 'bIn'),
+    ];
 
 /// Размеры фрагмента профиля гофры (#30): H, W_факт, W_in — расчётные,
 /// t — поле ввода толщины полотна.
@@ -77,6 +91,16 @@ Set<String> errorDimensionKeys(CalcResult r, FilterShape shape) {
         FilterShape.cone => ['dOutTop', 'dOutBottom', 'dInBottom'],
         FilterShape.oval => ['aOut', 'bOut', 'aIn', 'bIn'],
       });
+    } else if (e.contains('размеры должны быть')) {
+      // Овал: невалидные оси (≤ 0). У овала текст «размеры», а не «диаметры».
+      keys.addAll(['aOut', 'bOut', 'aIn', 'bIn']);
+    } else if (e.contains('переставлены местами')) {
+      // Овал (#119, часть 2): B > A — большая/малая оси перепутаны.
+      keys.addAll(['aOut', 'bOut']);
+    } else if (e.contains('оси уменьшаются несогласованно')) {
+      keys.addAll(['aOut', 'bOut', 'aIn', 'bIn']);
+    } else if (e.contains('A_in ≥ A_out')) {
+      keys.addAll(['aOut', 'aIn']);
     } else if (e.contains('h ≥ L')) {
       keys.addAll(['capsHeight', 'height']);
     } else if (e.contains('L ≤ 0')) {
@@ -138,6 +162,22 @@ class CartridgeDiagram extends StatelessWidget {
       ),
       Text('Сечение картриджа — схематично, не в масштабе',
           style: captionStyle),
+      // Вид сверху — только для овала (#119, часть 2): оси A/B и A_in/B_in
+      // в продольный вид не помещаются, поэтому овал получает второй вид.
+      if (shape == FilterShape.oval) ...[
+        const SizedBox(height: 12),
+        _DiagramCanvas(
+          height: 160,
+          painterFactory: () => _OvalTopPainter(
+            scheme: scheme,
+            values: values,
+            focusedKey: focusedKey,
+            errorKeys: errors,
+          ),
+          onTap: onDimensionTap,
+        ),
+        Text('Вид сверху — схематично, не в масштабе', style: captionStyle),
+      ],
       const SizedBox(height: 8),
       _DiagramCanvas(
         height: 150,
@@ -176,10 +216,12 @@ class _DiagramCanvas extends StatelessWidget {
           onTapUp: onTap == null
               ? null
               : (d) {
-                  final key = painter is _SectionPainter
-                      ? painter.dimensionAt(d.localPosition, size)
-                      : (painter as _PleatPainter)
-                          .dimensionAt(d.localPosition, size);
+                  final key = switch (painter) {
+                    _SectionPainter p => p.dimensionAt(d.localPosition, size),
+                    _OvalTopPainter p => p.dimensionAt(d.localPosition, size),
+                    _ => (painter as _PleatPainter)
+                        .dimensionAt(d.localPosition, size),
+                  };
                   if (key != null) onTap!(key);
                 },
           child: CustomPaint(size: size, painter: painter),
@@ -381,24 +423,51 @@ class _SectionPainter extends CustomPainter {
           dims: dims,
         );
       case FilterShape.oval:
-        // Схема овала — часть 2 (#119): до неё упрощённый контур
-        // (прямоугольник по большей оси) без размерных линий.
+        // Продольное сечение овала — как у цилиндра: обечайка по A,
+        // сердцевина по A_in, линии крышек и штрихи гофры. Оси A/B и
+        // A_in/B_in уходят на вид сверху (#119, часть 2) — здесь
+        // подписываются только L и h, чтобы не было двух линий на
+        // одну величину.
         final ratio = clampToCorridor(l == 0 ? 1 : val('aOut') / l);
         final bodyW = bodyH * ratio > bodyWMax ? bodyWMax : bodyH * ratio;
         final x0 = labelW + (bodyWMax - bodyW) / 2;
+        final inRatio =
+            val('aOut') == 0 ? 0.5 : (val('aIn') / val('aOut')).clamp(0.05, 1.0);
         final outer = [
           Offset(x0, top),
           Offset(x0 + bodyW, top),
           Offset(x0 + bodyW, bottom),
           Offset(x0, bottom),
         ];
+        final inW = bodyW * inRatio;
+        final ix = x0 + (bodyW - inW) / 2;
+        final inner = [
+          Offset(ix, top),
+          Offset(ix + inW, top),
+          Offset(ix + inW, bottom),
+          Offset(ix, bottom),
+        ];
+        dims['height'] = (
+          Offset(labelW - 14, top),
+          Offset(labelW - 14, bottom),
+          Offset(2, top + bodyH / 2 - 8),
+        );
+        final capY = top + (l == 0 ? 0 : (h / l).clamp(0.0, 0.45)) * bodyH;
+        dims['capsHeight'] = (
+          Offset(labelW + 4, top),
+          Offset(labelW + 4, capY),
+          Offset(labelW - 34, top + (capY - top) / 2 - 6),
+        );
         return _SectionGeometry(
           outer: outer,
-          inner: const [],
-          capTopY: top,
-          capBottomY: bottom,
-          zones: const {},
-          dims: const {},
+          inner: inner,
+          capTopY: capY,
+          capBottomY: bottom - (capY - top),
+          zones: {
+            for (final e in dims.entries)
+              e.key: Rect.fromPoints(e.value.$1, e.value.$2).inflate(12),
+          },
+          dims: dims,
         );
     }
   }
@@ -429,11 +498,10 @@ class _SectionPainter extends CustomPainter {
     // Switch без default (#87): новая форма — ошибка компиляции.
     switch (shape) {
       case FilterShape.cylinder:
+      case FilterShape.oval:
         canvas.drawPath(Path()..addPolygon(g.inner, true), outline);
       case FilterShape.cone:
         canvas.drawLine(g.inner[0], g.inner[1], outline);
-      case FilterShape.oval:
-        break;
     }
     // Линии крышек (h от краёв).
     final capPaint = Paint()
@@ -447,6 +515,7 @@ class _SectionPainter extends CustomPainter {
     // Switch без default (#87): новая форма — ошибка компиляции.
     switch (shape) {
       case FilterShape.cylinder:
+      case FilterShape.oval:
         final tick = Paint()
           ..color = scheme.outlineVariant
           ..strokeWidth = 1;
@@ -460,8 +529,6 @@ class _SectionPainter extends CustomPainter {
               tick);
         }
       case FilterShape.cone:
-        break;
-      case FilterShape.oval:
         break;
     }
 
@@ -557,6 +624,226 @@ Map<String, Rect> sectionLabelRects({
       focusedKey: focusedKey,
       errorKeys: errorKeys,
     ).labelRects(size).map((k, v) => MapEntry(k, v.$2));
+
+/// Rect-ы подписей вида сверху овала (#119, часть 2) — чистая геометрия
+/// для тестов: попарно не пересекаются и целиком лежат внутри холста.
+Map<String, Rect> ovalTopLabelRects({
+  required Map<String, double> values,
+  required Size size,
+  String? focusedKey,
+  Set<String> errorKeys = const {},
+}) =>
+    _OvalTopPainter(
+      scheme: const ColorScheme.light(),
+      values: values,
+      focusedKey: focusedKey,
+      errorKeys: errorKeys,
+    ).labelRects(size).map((k, v) => MapEntry(k, v.$2));
+
+/// Вид сверху овала (#119, часть 2): два концентрических эллипса —
+/// наружный aOut×bOut, внутренний aIn×bIn — с четырьмя размерными линиями
+/// (A и A_in по горизонтали, B и B_in по вертикали). Эллипсы рисуются
+/// `drawOval` (не полигоном — на малом холсте аппроксимация видна глазом).
+class _OvalTopPainter extends CustomPainter {
+  final ColorScheme scheme;
+  final Map<String, double> values;
+  final String? focusedKey;
+  final Set<String> errorKeys;
+
+  _OvalTopPainter({
+    required this.scheme,
+    required this.values,
+    this.focusedKey,
+    this.errorKeys = const {},
+  });
+
+  _DimState _stateOf(String key) => errorKeys.contains(key)
+      ? _DimState.error
+      : key == focusedKey
+          ? _DimState.focused
+          : _DimState.normal;
+
+  // Резервы вокруг эллипса под размерные линии и подписи (#58): сверху
+  // A_in, снизу A, слева B_in, справа B.
+  static const _gapTop = 40.0;
+  static const _gapBottom = 40.0;
+  static const _gapLeft = 52.0;
+  static const _gapRight = 52.0;
+  static const _dimGap = 12.0; // отступ размерной от наружного эллипса
+
+  ({Rect outer, Rect inner, double cx, double cy,
+    Map<String, (Offset, Offset)> dims,
+    Map<String, Rect> zones,
+    Map<String, List<(Offset, Offset)>> extensions}) layout(Size size) {
+    double v(String k) => (values[k] ?? 0).abs();
+    final a = v('aOut'), b = v('bOut');
+    final aIn = v('aIn'), bIn = v('bIn');
+    final boxL = _gapLeft, boxR = size.width - _gapRight;
+    final boxT = _gapTop, boxB = size.height - _gapBottom;
+    final boxW = (boxR - boxL).clamp(0.0, double.infinity);
+    final boxH = (boxB - boxT).clamp(0.0, double.infinity);
+    final ratio = clampToCorridor((a <= 0 || b <= 0) ? 1.0 : a / b);
+    var rx = boxW / 2;
+    var ry = rx / ratio;
+    if (ry > boxH / 2) {
+      ry = boxH / 2;
+      rx = ry * ratio;
+    }
+    final cx = boxL + boxW / 2, cy = boxT + boxH / 2;
+    final irx = a <= 0 ? rx * 0.5 : rx * (aIn / a).clamp(0.05, 1.0);
+    final iry = b <= 0 ? ry * 0.5 : ry * (bIn / b).clamp(0.05, 1.0);
+
+    // Размерные вне наружного эллипса, выносные — к точкам замера.
+    final ainY = cy - ry - _dimGap;
+    final aY = cy + ry + _dimGap;
+    final binX = cx - rx - _dimGap;
+    final bX = cx + rx + _dimGap;
+    final dims = <String, (Offset, Offset)>{
+      'aIn': (Offset(cx - irx, ainY), Offset(cx + irx, ainY)),
+      'aOut': (Offset(cx - rx, aY), Offset(cx + rx, aY)),
+      'bIn': (Offset(binX, cy - iry), Offset(binX, cy + iry)),
+      'bOut': (Offset(bX, cy - ry), Offset(bX, cy + ry)),
+    };
+    final extensions = <String, List<(Offset, Offset)>>{
+      'aIn': [
+        (Offset(cx - irx, cy), Offset(cx - irx, ainY)),
+        (Offset(cx + irx, cy), Offset(cx + irx, ainY)),
+      ],
+      'aOut': [
+        (Offset(cx - rx, cy), Offset(cx - rx, aY)),
+        (Offset(cx + rx, cy), Offset(cx + rx, aY)),
+      ],
+      'bIn': [
+        (Offset(cx, cy - iry), Offset(binX, cy - iry)),
+        (Offset(cx, cy + iry), Offset(binX, cy + iry)),
+      ],
+      'bOut': [
+        (Offset(cx, cy - ry), Offset(bX, cy - ry)),
+        (Offset(cx, cy + ry), Offset(bX, cy + ry)),
+      ],
+    };
+    return (
+      outer: Rect.fromCenter(
+          center: Offset(cx, cy), width: rx * 2, height: ry * 2),
+      inner: Rect.fromCenter(
+          center: Offset(cx, cy), width: irx * 2, height: iry * 2),
+      cx: cx,
+      cy: cy,
+      dims: dims,
+      zones: {
+        for (final e in dims.entries)
+          e.key: Rect.fromPoints(e.value.$1, e.value.$2).inflate(14),
+      },
+      extensions: extensions,
+    );
+  }
+
+  String? dimensionAt(Offset pos, Size size) {
+    final g = layout(size);
+    // Зона тапа = размерная линия ∪ подпись (подпись B_in/A_in шире линии,
+    // а её ширина зависит от шрифта — Ahem в тестах vs Roboto в проде).
+    final labels = labelRects(size);
+    for (final e in g.zones.entries) {
+      if (e.value.expandToInclude(labels[e.key]!.$2).contains(pos)) {
+        return e.key;
+      }
+    }
+    return null;
+  }
+
+  Map<String, (TextPainter, Rect)> labelRects(Size size) {
+    final g = layout(size);
+    final result = <String, (TextPainter, Rect)>{};
+    for (final e in g.dims.entries) {
+      final state = _stateOf(e.key);
+      final color = switch (state) {
+        _DimState.error => scheme.error,
+        _DimState.focused => scheme.primary,
+        _DimState.normal => scheme.onSurfaceVariant,
+      };
+      final label = ovalTopDimensions()
+          .firstWhere((d) => d.fieldKey == e.key)
+          .label;
+      final tp = TextPainter(
+        text: TextSpan(
+          text: label,
+          style: TextStyle(
+            color: color,
+            fontSize: 12,
+            fontWeight:
+                state == _DimState.normal ? FontWeight.normal : FontWeight.w700,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: size.width);
+      final (a, _) = e.value;
+      final at = switch (e.key) {
+        'aIn' => Offset(g.cx - tp.width / 2, a.dy - tp.height - 3),
+        'aOut' => Offset(g.cx - tp.width / 2, a.dy + 3),
+        'bIn' => Offset(a.dx - tp.width - 3, g.cy - tp.height / 2),
+        _ => Offset(a.dx + 3, g.cy - tp.height / 2),
+      };
+      result[e.key] = (tp, _clampedToCanvas(at, tp.size, size));
+    }
+    return result;
+  }
+
+  void _drawDimension(Canvas canvas, String key, Offset a, Offset b) {
+    final state = _stateOf(key);
+    final color = switch (state) {
+      _DimState.error => scheme.error,
+      _DimState.focused => scheme.primary,
+      _DimState.normal => scheme.onSurfaceVariant,
+    };
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = state == _DimState.focused ? 3.0 : 1.2;
+    canvas.drawLine(a, b, paint);
+    final dir = b - a;
+    final perp = dir.dy.abs() > dir.dx.abs()
+        ? const Offset(4, 0)
+        : const Offset(0, 4);
+    canvas.drawLine(a - perp, a + perp, paint);
+    canvas.drawLine(b - perp, b + perp, paint);
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final g = layout(size);
+    final outline = Paint()
+      ..color = scheme.outline
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.6;
+    final fill = Paint()
+      ..color = scheme.surfaceContainerHighest
+      ..style = PaintingStyle.fill;
+    canvas.drawOval(g.outer, fill);
+    canvas.drawOval(g.outer, outline);
+    canvas.drawOval(g.inner, outline);
+
+    final extPaint = Paint()
+      ..color = scheme.outlineVariant
+      ..strokeWidth = 0.8;
+    for (final lines in g.extensions.values) {
+      for (final (a, b) in lines) {
+        canvas.drawLine(a, b, extPaint);
+      }
+    }
+
+    final labels = labelRects(size);
+    for (final e in g.dims.entries) {
+      _drawDimension(canvas, e.key, e.value.$1, e.value.$2);
+      labels[e.key]!.$1.paint(canvas, labels[e.key]!.$2.topLeft);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_OvalTopPainter old) =>
+      old.values != values ||
+      old.focusedKey != focusedKey ||
+      old.errorKeys != errorKeys ||
+      old.scheme != scheme;
+}
 
 /// Фрагмент профиля гофры: треугольный профиль в развёртке (#30).
 /// Объясняет контроль смыкания складок: W_in у сердцевины против 2t+g.
