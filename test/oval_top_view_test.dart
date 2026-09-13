@@ -100,6 +100,21 @@ void main() {
       final keys = errorDimensionKeys(r, FilterShape.oval);
       expect(keys, containsAll(['aOut', 'bOut', 'aIn', 'bIn']));
     });
+
+    test('ось ≤ 0 (размеры должны быть > 0) → все четыре оси', () {
+      final r = FilterCalculator.calculate(oval(365, 289, 288.8, 0));
+      expect(r.errors, contains('ОШИБКА: размеры должны быть > 0'));
+      final keys = errorDimensionKeys(r, FilterShape.oval);
+      expect(keys, containsAll(['aOut', 'bOut', 'aIn', 'bIn']));
+      // Каждый ключ имеет реальную размерную линию вида сверху.
+      final rects = ovalTopLabelRects(
+          values: {'aOut': 365.0, 'bOut': 289.0, 'aIn': 288.8, 'bIn': 0.0},
+          size: topSize,
+          errorKeys: keys);
+      for (final k in keys) {
+        expect(rects.containsKey(k), isTrue, reason: 'ключ $k без линии');
+      }
+    });
   });
 
   group('тап по каждой оси вида сверху ведёт в своё поле', () {

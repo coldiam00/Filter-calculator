@@ -515,6 +515,9 @@ class ReportBuilder {
         if (mode.shape == FilterShape.oval) ...[
           pw.SizedBox(height: 4),
           topView,
+          pw.SizedBox(height: 2),
+          pw.Text('Вид сверху — схематично, не в масштабе',
+              style: pw.TextStyle(font: font, fontSize: 8)),
         ],
         pw.SizedBox(height: 4),
         pw.Text(sectionCaption, style: pw.TextStyle(font: font, fontSize: 8)),
