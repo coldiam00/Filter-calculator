@@ -417,13 +417,29 @@ class ReportBuilder {
               ..lineTo(cx - botW / 2, bottom)
               ..closePath();
           case FilterShape.oval:
-            // Схема овала в отчёте — часть 2 (#119): упрощённый контур.
+            // Продольное сечение овала — как у цилиндра: обечайка по A,
+            // сердцевина по A_in, короткие штрихи гофры между ними
+            // (#119, часть 2).
             final ratio = (v('height') == 0 ? 1.0 : v('aOut') / v('height'))
                 .clamp(0.25, 4.0);
             final bodyW = bodyH * ratio > size.x ? size.x : bodyH * ratio;
             final x0 = (size.x - bodyW) / 2;
             cx = x0 + bodyW / 2;
+            final inW = bodyW *
+                (v('aOut') == 0
+                    ? 0.5
+                    : (v('aIn') / v('aOut')).clamp(0.05, 1.0));
             canvas.drawRect(x0, top, bodyW, bodyH);
+            canvas.drawRect(cx - inW / 2, top, inW, bodyH);
+            for (var i = 1; i < 6; i++) {
+              final fx = x0 + bodyW * i / 6;
+              final fix = cx - inW / 2 + inW * i / 6;
+              canvas
+                ..moveTo(fx, top)
+                ..lineTo(fix, top)
+                ..moveTo(fx, bottom)
+                ..lineTo(fix, bottom);
+            }
         }
         canvas.strokePath();
       },
@@ -435,7 +451,9 @@ class ReportBuilder {
       FilterShape.cone =>
         'Сечение: L = ${_num(v('height'))} мм · D_верх = ${_num(v('dOutTop'))} мм · D_низ = ${_num(v('dOutBottom'))} мм · D_in_низ = ${_num(v('dInBottom'))} мм',
       FilterShape.oval =>
-        'Сечение: L = ${_num(v('height'))} мм · A = ${_num(v('aOut'))} мм · B = ${_num(v('bOut'))} мм',
+        'Сечение: L = ${_num(v('height'))} мм · A = ${_num(v('aOut'))} мм · '
+            'B = ${_num(v('bOut'))} мм · A_in = ${_num(v('aIn'))} мм · '
+            'B_in = ${_num(v('bIn'))} мм',
     };
 
     pw.Widget pleat = pw.CustomPaint(
@@ -463,9 +481,44 @@ class ReportBuilder {
       },
     );
 
+    // Вид сверху — только для овала (#119, часть 2): два концентрических
+    // эллипса (наружный aOut×bOut, внутренний aIn×bIn). В PDF нет Theme,
+    // поэтому нейтральная палитра — это не нарушение запрета на
+    // захардкоженные цвета в lib/ui/cartridge_diagram.dart.
+    final topView = pw.CustomPaint(
+      size: const PdfPoint(220, 110),
+      painter: (canvas, size) {
+        canvas
+          ..setColor(stroke)
+          ..setLineWidth(1);
+        final a = v('aOut'), b = v('bOut');
+        final ratio = ((a <= 0 || b <= 0) ? 1.0 : a / b).clamp(0.25, 4.0);
+        final cx = size.x / 2, cy = size.y / 2;
+        var rx = size.x / 2 - 6;
+        var ry = rx / ratio;
+        if (ry > size.y / 2 - 6) {
+          ry = size.y / 2 - 6;
+          rx = ry * ratio;
+        }
+        final irx = a <= 0 ? rx * 0.5 : rx * (v('aIn') / a).clamp(0.05, 1.0);
+        final iry = b <= 0 ? ry * 0.5 : ry * (v('bIn') / b).clamp(0.05, 1.0);
+        canvas.drawEllipse(cx, cy, rx, ry);
+        canvas.strokePath();
+        canvas.drawEllipse(cx, cy, irx, iry);
+        canvas.strokePath();
+      },
+    );
+
     return pw.Row(children: [
       pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
         section,
+        if (mode.shape == FilterShape.oval) ...[
+          pw.SizedBox(height: 4),
+          topView,
+          pw.SizedBox(height: 2),
+          pw.Text('Вид сверху — схематично, не в масштабе',
+              style: pw.TextStyle(font: font, fontSize: 8)),
+        ],
         pw.SizedBox(height: 4),
         pw.Text(sectionCaption, style: pw.TextStyle(font: font, fontSize: 8)),
       ]),
@@ -534,6 +587,16 @@ class ReportBuilder {
     String f(double? v, [int d = 2]) => v == null ? '—' : _num(v, d);
     final c = _num(constructionC ?? kDefaultConstructionC, 1);
     final vExpl = velocityLimitExplanation(r);
+    // P_out: если периметр задан измерением, в строке это видно без сносок.
+    final pOutMeasured = values['pOutMeasured'];
+    final pOutLabel = (pOutMeasured != null && pOutMeasured > 0)
+        ? 'Наружный периметр (P_out, измеренный)'
+        : 'Наружный периметр (P_out)';
+    // W_in: для овала это минимум на концах большой оси (на ~15 % меньше
+    // среднего P_in/N), а не одинаковый по контуру шаг у корня.
+    final wInLabel = mode.shape == FilterShape.oval
+        ? 'Шаг у сердцевины — минимум на концах большой оси (W_in)'
+        : 'Шаг у сердцевины (W_in)';
 
     return [
       ('Высота гофры (H)', '${f(r.pleatHeight)} мм'),
@@ -549,6 +612,9 @@ class ReportBuilder {
           ],
         FilterShape.oval => [
             ('Рабочая высота полотна (L_раб)', '${f(r.workingLength)} мм'),
+            (pOutLabel, '${f(r.perimeterOuter)} мм'),
+            ('Внутренний периметр (P_in)', '${f(r.perimeterInner)} мм'),
+            ('Мин. радиус кривизны (ρ_min)', '${f(r.curvatureRadiusMin)} мм'),
           ],
       },
       ('Шаг гофры расчётный (W)', '${f(r.pitchCalc)} мм'),
@@ -586,7 +652,7 @@ class ReportBuilder {
       ('Требуемая площадь (A_треб)', '${f(r.areaRequired, 3)} м²'),
       ('Допустимый расход (Q_max)', '${f(r.flowMax, 1)} м³/ч'),
       (
-        'Шаг у сердцевины (W_in)',
+        wInLabel,
         '${f(r.pitchInner)} мм ${pleatStatus()}'.trim()
       ),
       ('Мин. допустимый W_in', '${f(r.pitchInnerMin)} мм'),

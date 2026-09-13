@@ -89,6 +89,10 @@ class ResultsView extends StatefulWidget {
   final CalcResult result;
   final bool isCone;
 
+  /// Овал (#119, часть 2): подпись W_in меняется — для овала это минимум
+  /// на концах большой оси, а не одинаковый по контуру шаг у корня.
+  final bool isOval;
+
   /// Режим ввода (#63): блок «Отклонение от целевой площади»
   /// показывается только при [CalcMode.byArea].
   final CalcMode mode;
@@ -104,6 +108,7 @@ class ResultsView extends StatefulWidget {
     super.key,
     required this.result,
     required this.isCone,
+    this.isOval = false,
     required this.mode,
     this.isStatic = false,
     this.dpAllowed,
@@ -446,6 +451,9 @@ class _ResultsViewState extends State<ResultsView> {
       PleatStatus.warning => (_errColor, 'Складки сомкнуты у сердцевины'),
       PleatStatus.unknown => (null, null),
     };
+    final wInLabel = widget.isOval
+        ? 'Шаг у сердцевины — минимум на концах большой оси (W_in)'
+        : 'Шаг у сердцевины (W_in)';
     // Группировка строк по смысловым блокам (#57): набор строк, подписи,
     // единицы, значения, примечания и цветовые статусы не меняются —
     // только порядок и подзаголовки групп.
@@ -472,7 +480,7 @@ class _ResultsViewState extends State<ResultsView> {
               note: 'Округлено вниз до целого'),
           _Row('Шаг гофры фактический (W_факт)', fmt(r.pitchFact), 'мм'),
           _Row('β фактический', fmt(r.betaFact), '—'),
-          _Row('Шаг у сердцевины (W_in)', fmt(r.pitchInner), 'мм',
+          _Row(wInLabel, fmt(r.pitchInner), 'мм',
               valueColor: pleatColor, note: pleatText),
           _Row('Мин. допустимый W_in (2t+g)', fmt(r.pitchInnerMin), 'мм'),
         ],

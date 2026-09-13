@@ -245,6 +245,18 @@ class CalcResult {
   /// UI и отчёта; на шаг/площадь/контроли не влияет (они по D_eff).
   final double? densityRefDiameter;
 
+  /// Наружный периметр контура пакета, мм: цилиндр — π·D_out,
+  /// конус — π·D_eff, овал — P_out (измеренный или Раманужан II).
+  final double? perimeterOuter;
+
+  /// Внутренний периметр по корням складок, мм: цилиндр — π·D_in,
+  /// конус — π·D_in_низ, овал — по Штейнеру P_out − 2πH.
+  final double? perimeterInner;
+
+  /// Минимальный радиус кривизны наружного контура, мм (только овал);
+  /// у цилиндра и конуса null.
+  final double? curvatureRadiusMin;
+
   /// Фактический шаг гофры при целом N, мм.
   final double? pitchFact;
 
@@ -343,6 +355,9 @@ class CalcResult {
     this.pleatCount,
     this.pleatDensityFact,
     this.densityRefDiameter,
+    this.perimeterOuter,
+    this.perimeterInner,
+    this.curvatureRadiusMin,
     this.pitchFact,
     this.betaFact,
     this.pleatLength,
@@ -393,8 +408,20 @@ class FilterCalculator {
   static double steinerInnerPerimeter(double pOut, double h) =>
       pOut - 2 * math.pi * h;
 
-  /// Минимальный радиус кривизны эллипса ρ_min = b²/a (концы большой оси).
-  static double minCurvatureRadius(double a, double b) => b * b / a;
+  /// Минимальный радиус кривизны эллипса ρ_min = (меньшая полуось)² / бо́льшая
+  /// полуось (концы большой оси). Контракт осей: a — большая, b — малая.
+  ///
+  /// Битовая стабильность (#119, часть 2): при a ≥ b выражение обязано
+  /// остаться ровно прежним `b * b / a` (те же операнды и порядок), поэтому
+  /// вырожденный овал по-прежнему побитно равен цилиндру и не шевелит
+  /// engine_oval_degenerate_test. При a == b ветка `lo = b, hi = a`
+  /// (условие `a >= b` истинно) — буквально прежнее `b*b/a`. math.min не
+  /// используется: он не гарантирует той же расстановки операндов.
+  static double minCurvatureRadius(double a, double b) {
+    final lo = a >= b ? b : a;
+    final hi = a >= b ? a : b;
+    return lo * lo / hi;
+  }
 
   /// Основная точка входа: расчёт по входным параметрам.
   ///
@@ -469,6 +496,12 @@ class FilterCalculator {
             i.aIn! <= 0 ||
             i.bIn! <= 0) {
           errors.add('ОШИБКА: размеры должны быть > 0');
+        } else if (i.bOut! > i.aOut!) {
+          // A — большая ось, B — малая. Перестановка не ловится проверкой
+          // 10 % (обе оси уменьшаются на одну величину) и даёт ρ_min по
+          // большому радиусу вместо малого — смыкание в опасную сторону.
+          errors.add('ОШИБКА: B больше A — A это большая ось, B малая; '
+              'похоже, размеры переставлены местами');
         }
     }
     if (errors.isNotEmpty) {
@@ -859,6 +892,9 @@ class FilterCalculator {
       pleatCount: pleatCount,
       pleatDensityFact: pleatDensityFact,
       densityRefDiameter: densityRefDiameter,
+      perimeterOuter: pOut,
+      perimeterInner: pIn,
+      curvatureRadiusMin: rhoMin,
       pitchFact: pitchFact,
       betaFact: betaFact,
       pleatLength: pleatLength,

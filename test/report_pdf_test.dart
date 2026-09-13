@@ -176,4 +176,44 @@ void main() {
         contains('Профиль гофры — треугольный')); // подпись из footer
     expect(pdf.lastPage, contains('Стр. ${pdf.pageCount} из '));
   });
+
+  // #119, часть 2: овал — PDF генерируется, не пуст, содержит периметры,
+  // ρ_min и внутренние оси в подписи схемы.
+  test('овал: PDF генерируется, содержит P_out/P_in/ρ_min и оси A_in/B_in',
+      () async {
+    const ovalBeta = <String, double>{
+      'height': 660, 'aOut': 365, 'bOut': 289, 'aIn': 288.8, 'bIn': 212.8,
+      'beta': 7, 'thickness': 0.46, 'capsHeight': 26, 'kEff': 1, 'gap': 2,
+      'flow': 600, 'dpAllowed': 150,
+    };
+    final rep =
+        reportFor(kModes[2], CalcMode.byBeta, ovalBeta, m704, WorkMode.pulse);
+    expect(rep.result.errors, isEmpty); // предпосылка: расчёт чист
+    final pdf = PdfTextExtract.parse(await rep.buildPdf());
+    expect(pdf.pageCount, greaterThanOrEqualTo(1));
+    // Строки результата овала (только овал — раздел E1).
+    expect(pdf.all, contains('Наружный периметр (P_out)'));
+    expect(pdf.all, contains('Внутренний периметр (P_in)'));
+    expect(pdf.all, contains('Мин. радиус кривизны (ρ_min)'));
+    // Подпись схемы дополнена внутренними осями (раздел D).
+    expect(pdf.all, contains('A_in'));
+    expect(pdf.all, contains('B_in'));
+    // Подпись вида сверху (раздел D) и W_in овала (раздел E3).
+    expect(pdf.all, contains('Вид сверху'));
+    expect(pdf.all, contains('минимум на концах большой оси'));
+  });
+
+  // #119, часть 2, раздел E2: измеренный периметр виден в строке P_out.
+  test('овал с pOutMeasured: в строке P_out пометка «измеренный»', () async {
+    const ovalMeasured = <String, double>{
+      'height': 660, 'aOut': 365, 'bOut': 289, 'aIn': 288.8, 'bIn': 212.8,
+      'beta': 7, 'thickness': 0.46, 'capsHeight': 26, 'kEff': 1, 'gap': 2,
+      'flow': 600, 'dpAllowed': 150, 'pOutMeasured': 1032.0,
+    };
+    final rep = reportFor(
+        kModes[2], CalcMode.byBeta, ovalMeasured, m704, WorkMode.pulse);
+    expect(rep.result.errors, isEmpty);
+    final pdf = PdfTextExtract.parse(await rep.buildPdf());
+    expect(pdf.all, contains('Наружный периметр (P_out, измеренный)'));
+  });
 }

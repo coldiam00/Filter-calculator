@@ -219,6 +219,9 @@ List<String> validateCartridgeSize(
         errors.add('A_in должен быть меньше A_out');
       } else if (s.bIn! >= s.bOut!) {
         errors.add('B_in должен быть меньше B_out');
+      } else if (s.bOut! > s.aOut!) {
+        errors.add('B должен быть меньше A — A это большая ось, B малая; '
+            'похоже, размеры переставлены местами');
       }
     case null:
       // Запись из будущей версии (#87): не редактируется этой сборкой.
