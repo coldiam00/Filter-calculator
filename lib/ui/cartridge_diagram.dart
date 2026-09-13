@@ -48,6 +48,8 @@ List<DiagramDimension> sectionDimensions(FilterShape shape) =>
           DiagramDimension('D_низ', 'dOutBottom'),
           DiagramDimension('D_in_низ', 'dInBottom'),
         ],
+      // Схема овала — часть 2 (#119): размерные линии появятся там.
+      FilterShape.oval => const [],
     };
 
 /// Размеры фрагмента профиля гофры (#30): H, W_факт, W_in — расчётные,
@@ -73,6 +75,7 @@ Set<String> errorDimensionKeys(CalcResult r, FilterShape shape) {
       keys.addAll(switch (shape) {
         FilterShape.cylinder => ['dOut', 'dIn'],
         FilterShape.cone => ['dOutTop', 'dOutBottom', 'dInBottom'],
+        FilterShape.oval => ['aOut', 'bOut', 'aIn', 'bIn'],
       });
     } else if (e.contains('h ≥ L')) {
       keys.addAll(['capsHeight', 'height']);
@@ -86,6 +89,7 @@ Set<String> errorDimensionKeys(CalcResult r, FilterShape shape) {
     keys.add(switch (shape) {
       FilterShape.cylinder => 'dIn',
       FilterShape.cone => 'dInBottom',
+      FilterShape.oval => 'aIn',
     });
   }
   return keys;
@@ -246,6 +250,7 @@ class _SectionPainter extends CustomPainter {
         switch (shape) {
           FilterShape.cylinder => 44,
           FilterShape.cone => 68,
+          FilterShape.oval => 44,
         };
     final bodyH = bottom - top;
 
@@ -375,6 +380,26 @@ class _SectionPainter extends CustomPainter {
           },
           dims: dims,
         );
+      case FilterShape.oval:
+        // Схема овала — часть 2 (#119): до неё упрощённый контур
+        // (прямоугольник по большей оси) без размерных линий.
+        final ratio = clampToCorridor(l == 0 ? 1 : val('aOut') / l);
+        final bodyW = bodyH * ratio > bodyWMax ? bodyWMax : bodyH * ratio;
+        final x0 = labelW + (bodyWMax - bodyW) / 2;
+        final outer = [
+          Offset(x0, top),
+          Offset(x0 + bodyW, top),
+          Offset(x0 + bodyW, bottom),
+          Offset(x0, bottom),
+        ];
+        return _SectionGeometry(
+          outer: outer,
+          inner: const [],
+          capTopY: top,
+          capBottomY: bottom,
+          zones: const {},
+          dims: const {},
+        );
     }
   }
 
@@ -407,6 +432,8 @@ class _SectionPainter extends CustomPainter {
         canvas.drawPath(Path()..addPolygon(g.inner, true), outline);
       case FilterShape.cone:
         canvas.drawLine(g.inner[0], g.inner[1], outline);
+      case FilterShape.oval:
+        break;
     }
     // Линии крышек (h от краёв).
     final capPaint = Paint()
@@ -433,6 +460,8 @@ class _SectionPainter extends CustomPainter {
               tick);
         }
       case FilterShape.cone:
+        break;
+      case FilterShape.oval:
         break;
     }
 

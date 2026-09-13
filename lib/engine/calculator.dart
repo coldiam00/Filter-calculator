@@ -11,7 +11,7 @@ library;
 import 'dart:math' as math;
 
 /// Форма картриджа.
-enum FilterShape { cylinder, cone }
+enum FilterShape { cylinder, cone, oval }
 
 /// Режим расчёта: прямой (по β), обратный (по целевой площади)
 /// или по числу гофр N.
@@ -88,6 +88,22 @@ class CalcInputs {
 
   /// Диаметр по корням складок внизу (конус), мм.
   final double? dInBottom;
+
+  /// Большая ось эллипса, наружная (овал), мм.
+  final double? aOut;
+
+  /// Малая ось эллипса, наружная (овал), мм.
+  final double? bOut;
+
+  /// Большая ось эллипса по корням складок (овал), мм.
+  final double? aIn;
+
+  /// Малая ось эллипса по корням складок (овал), мм.
+  final double? bIn;
+
+  /// Измеренный наружный периметр (овал), мм; null/≤0 — считаем по
+  /// Раманужану. Строго лучшие данные, чем угаданный тип контура.
+  final double? pOutMeasured;
 
   /// Pleat ratio β = H/W (режим byBeta).
   final double? beta;
@@ -170,6 +186,11 @@ class CalcInputs {
     this.dOutTop,
     this.dOutBottom,
     this.dInBottom,
+    this.aOut,
+    this.bOut,
+    this.aIn,
+    this.bIn,
+    this.pOutMeasured,
     this.beta,
     this.targetArea,
     this.pleatCount,
@@ -356,6 +377,25 @@ class CalcResult {
 
 /// Движок расчёта — статические чистые функции.
 class FilterCalculator {
+  /// Наружный периметр эллипса по формуле Раманужана II (a, b — полуоси).
+  ///
+  /// При a == b даёт ровно π·(a + b) = π·D (побитно: h = 0, множитель 1) —
+  /// вырожденный овал совпадает с цилиндром по периметру.
+  static double ramanujanPerimeter(double a, double b) {
+    final t = (a - b) / (a + b);
+    final h = t * t;
+    return math.pi * (a + b) * (1 + 3 * h / (10 + math.sqrt(4 - 3 * h)));
+  }
+
+  /// Внутренний периметр по формуле Штейнера: P_in = P_out − 2πH.
+  /// Точна для любого выпуклого контура; внутренняя огибающая пакета
+  /// гофр — не эллипс, поэтому Раманужан по aIn/bIn дал бы лишние 0.13 %.
+  static double steinerInnerPerimeter(double pOut, double h) =>
+      pOut - 2 * math.pi * h;
+
+  /// Минимальный радиус кривизны эллипса ρ_min = b²/a (концы большой оси).
+  static double minCurvatureRadius(double a, double b) => b * b / a;
+
   /// Основная точка входа: расчёт по входным параметрам.
   ///
   /// Чистая функция: все справочные данные (P, плотность, H_max, t_max,
@@ -376,6 +416,11 @@ class FilterCalculator {
         !fin(i.dOutTop) ||
         !fin(i.dOutBottom) ||
         !fin(i.dInBottom) ||
+        !fin(i.aOut) ||
+        !fin(i.bOut) ||
+        !fin(i.aIn) ||
+        !fin(i.bIn) ||
+        !fin(i.pOutMeasured) ||
         !fin(i.beta) ||
         !fin(i.targetArea) ||
         !fin(i.pleatDensity) ||
@@ -416,6 +461,15 @@ class FilterCalculator {
         } else if (i.dOutTop! <= 0 || i.dOutBottom! <= 0 || i.dInBottom! <= 0) {
           errors.add('ОШИБКА: диаметры должны быть > 0');
         }
+      case FilterShape.oval:
+        if (i.aOut == null || i.bOut == null || i.aIn == null || i.bIn == null) {
+          errors.add('ОШИБКА: не заданы размеры овала (A, B, A_in, B_in)');
+        } else if (i.aOut! <= 0 ||
+            i.bOut! <= 0 ||
+            i.aIn! <= 0 ||
+            i.bIn! <= 0) {
+          errors.add('ОШИБКА: размеры должны быть > 0');
+        }
     }
     if (errors.isNotEmpty) {
       return CalcResult(errors: errors, warnings: warnings);
@@ -431,9 +485,16 @@ class FilterCalculator {
     // значения расчёта не меняются (issue #87: форма-независимое ядро).
     double pOut;
     double pIn;
-    // Опорный диаметр замера плотности гофр (#94): цилиндр — D_out,
-    // конус — D_низ (нижняя крышка). Только для связки плотность ↔ N.
-    double dRef;
+    // Опорный периметр замера плотности гофр (#94): π·D для круглых
+    // сечений, P_out для овала — в плотность входит только как периметр.
+    double pRef;
+    // Опорный диаметр замера плотности (#94): цилиндр — D_out,
+    // конус — D_низ (нижняя крышка). У овала диаметра нет — null
+    // (подпись «на наружном контуре» вместо «на ⌀D»).
+    double? densityRefDiameter;
+    // Минимальный радиус кривизны наружного контура ρ_min (только овал):
+    // смыкание эллипса считаем по минимуму W_in_min, а не по среднему pIn/N.
+    double? rhoMin;
 
     // Switch без default: новая форма в FilterShape — ошибка компиляции здесь.
     switch (i.shape) {
@@ -455,7 +516,8 @@ class FilterCalculator {
         }
         pOut = math.pi * dOut;
         pIn = math.pi * dIn;
-        dRef = dOut;
+        pRef = math.pi * dOut;
+        densityRefDiameter = dOut;
       case FilterShape.cone:
         final dTop = i.dOutTop!, dBottom = i.dOutBottom!, dInB = i.dInBottom!;
         // Excel Конус_β!D30
@@ -478,7 +540,49 @@ class FilterCalculator {
         dEff = (dTop + dBottom) / 2;
         pOut = math.pi * dEff;
         pIn = math.pi * dInB;
-        dRef = dBottom;
+        pRef = math.pi * dBottom;
+        densityRefDiameter = dBottom;
+      case FilterShape.oval:
+        final aOut = i.aOut!, bOut = i.bOut!, aIn = i.aIn!, bIn = i.bIn!;
+        // H — из большой оси (как у цилиндра D_out − D_in).
+        final h = (aOut - aIn) / 2;
+        if (h <= 0) {
+          errors.add('ОШИБКА: A_in ≥ A_out');
+        } else {
+          pleatHeight = h;
+          // У овального кольца обе оси уменьшаются на одну и ту же
+          // величину (2H). Расхождение больше 10 % от H — артефакт
+          // круглого шаблона: магазин печатает «OD 14.4 / ID 11.4»,
+          // где «ID» — наружная малая ось (кольцо 38 мм по одной оси и
+          // ноль по другой).
+          final reduceA = aOut - aIn;
+          final reduceB = bOut - bIn;
+          if ((reduceA - reduceB).abs() > 0.10 * h) {
+            errors.add('ОШИБКА: оси уменьшаются несогласованно '
+                '(${reduceA.toStringAsFixed(1)} и ${reduceB.toStringAsFixed(1)} '
+                'мм) — похоже, малая ось взята из шаблона круглого '
+                'картриджа (OD/ID)');
+          }
+        }
+        final lw = i.height - i.capsHeight;
+        if (lw > 0) {
+          workingLength = lw;
+        } else {
+          errors.add('ОШИБКА: h ≥ L');
+        }
+        final a = aOut / 2, b = bOut / 2;
+        // Наружный периметр: измеренный (если задан) или Раманужан II.
+        final measured = i.pOutMeasured;
+        if (measured != null && measured > 0) {
+          pOut = measured;
+        } else {
+          pOut = ramanujanPerimeter(a, b);
+        }
+        // Внутренний периметр — Штейнер, а не Раманужан по aIn/bIn.
+        pIn = steinerInnerPerimeter(pOut, h);
+        pRef = pOut;
+        densityRefDiameter = null;
+        rhoMin = minCurvatureRadius(a, b);
     }
 
     // --- Шаг гофры расчётный W ---
@@ -522,8 +626,13 @@ class FilterCalculator {
         // #94: N = round(плотность · π · D_ref / 100), плотность в шт/10 см.
         // Округление к ближайшему: плотность — оценка самого N, а не
         // ограничение «уместить не больше»; отбрасывание вниз давало бы
-        // систематическое занижение.
-        final nd = d * math.pi * dRef / 100;
+        // систематическое занижение. Для круглых сечений исходный порядок
+        // операндов (d·π)·D_ref сохранён — double не ассоциативен, смена
+        // порядка сдвигает ulp (#63); для овала опора — наружный периметр
+        // pRef (диаметра нет).
+        final nd = densityRefDiameter != null
+            ? d * math.pi * densityRefDiameter / 100
+            : d * pRef / 100;
         if (!nd.isFinite || nd > 9007199254740992) {
           // Выше 2^53 double не различает соседние целые — round
           // бессмыслен. Понятная ошибка вместо мусорного N (#104).
@@ -576,11 +685,11 @@ class FilterCalculator {
     }
 
     // --- Плотность гофр (#94): фактическая плотность на опорном
-    // диаметре — во всех режимах, когда известно N. Опора — dRef
-    // (цилиндр D_out, конус D_низ), НЕ D_eff.
+    // периметре — во всех режимах, когда известно N. Опора — pRef
+    // (цилиндр π·D_out, конус π·D_низ, овал P_out), НЕ D_eff.
     double? pleatDensityFact;
     if (pleatCount != null) {
-      pleatDensityFact = pleatCount * 100 / (math.pi * dRef);
+      pleatDensityFact = pleatCount * 100 / pRef;
     }
 
     // --- Длины и площадь ---
@@ -692,10 +801,17 @@ class FilterCalculator {
     double? pitchInnerMin;
     var pleatStatus = PleatStatus.unknown;
     if (pleatCount != null) {
-      // Excel Цилиндр_β!D47
-      pitchInner = pIn / pleatCount;
       // Excel Цилиндр_β!D48 — 2·t + g
       pitchInnerMin = 2 * i.thickness + i.gap;
+      // Шаг у сердцевины — самое узкое место. Для круга (цилиндр/конус)
+      // это pIn/N — шаг у корня везде одинаков (у конуса низ — минимум).
+      // Для эллипса pIn/N — среднее, на 15 % оптимистичнее минимума:
+      // W_in_min = W_факт·(ρ_min − H)/ρ_min, где ρ_min = b²/a (концы
+      // большой оси). Для цилиндра/конуса ветка не срабатывает (rhoMin
+      // null) — выражение остаётся побитно прежним.
+      pitchInner = (rhoMin != null && rhoMin.isFinite)
+          ? pitchFact! * (rhoMin - pleatHeight!) / rhoMin
+          : pIn / pleatCount;
       // Excel Цилиндр_β!D49
       pleatStatus =
           pitchInner >= pitchInnerMin ? PleatStatus.ok : PleatStatus.warning;
@@ -742,7 +858,7 @@ class FilterCalculator {
       pitchCalc: pitchCalc,
       pleatCount: pleatCount,
       pleatDensityFact: pleatDensityFact,
-      densityRefDiameter: dRef,
+      densityRefDiameter: densityRefDiameter,
       pitchFact: pitchFact,
       betaFact: betaFact,
       pleatLength: pleatLength,

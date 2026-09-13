@@ -122,6 +122,7 @@ class ReportBuilder {
       FilterShape.cylinder => 'Плотность гофр (на 10 см, на ⌀$dText)',
       FilterShape.cone =>
         'Плотность гофр (на 10 см, у нижней крышки ⌀$dText)',
+      FilterShape.oval => 'Плотность гофр (на 10 см, на наружном контуре)',
     };
   }
 
@@ -415,6 +416,14 @@ class ReportBuilder {
               ..lineTo(cx + botW / 2, bottom)
               ..lineTo(cx - botW / 2, bottom)
               ..closePath();
+          case FilterShape.oval:
+            // Схема овала в отчёте — часть 2 (#119): упрощённый контур.
+            final ratio = (v('height') == 0 ? 1.0 : v('aOut') / v('height'))
+                .clamp(0.25, 4.0);
+            final bodyW = bodyH * ratio > size.x ? size.x : bodyH * ratio;
+            final x0 = (size.x - bodyW) / 2;
+            cx = x0 + bodyW / 2;
+            canvas.drawRect(x0, top, bodyW, bodyH);
         }
         canvas.strokePath();
       },
@@ -425,6 +434,8 @@ class ReportBuilder {
         'Сечение: L = ${_num(v('height'))} мм · D_out = ${_num(v('dOut'))} мм · D_in = ${_num(v('dIn'))} мм',
       FilterShape.cone =>
         'Сечение: L = ${_num(v('height'))} мм · D_верх = ${_num(v('dOutTop'))} мм · D_низ = ${_num(v('dOutBottom'))} мм · D_in_низ = ${_num(v('dInBottom'))} мм',
+      FilterShape.oval =>
+        'Сечение: L = ${_num(v('height'))} мм · A = ${_num(v('aOut'))} мм · B = ${_num(v('bOut'))} мм',
     };
 
     pw.Widget pleat = pw.CustomPaint(
@@ -534,6 +545,9 @@ class ReportBuilder {
             ('Рабочая образующая (l_раб)', '${f(r.workingLength)} мм'),
           ],
         FilterShape.cylinder => [
+            ('Рабочая высота полотна (L_раб)', '${f(r.workingLength)} мм'),
+          ],
+        FilterShape.oval => [
             ('Рабочая высота полотна (L_раб)', '${f(r.workingLength)} мм'),
           ],
       },
