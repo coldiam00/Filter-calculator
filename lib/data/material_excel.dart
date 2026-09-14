@@ -15,11 +15,17 @@ library;
 
 import 'dart:convert';
 
-import 'package:archive/archive.dart';
 import 'package:excel/excel.dart';
 
 import 'catalog_store.dart';
 import 'material.dart';
+import 'xlsx_io.dart';
+
+// Обвязка .xlsx (чтение ячейки, декодирование с запасным проходом для
+// сторонних писателей, нормализация архива) вынесена в xlsx_io.dart
+// (issue #122, пункт A6) и остаётся доступной через этот файл — прежние
+// импорты `material_excel.dart` продолжают видеть `normalizeXlsx`.
+export 'xlsx_io.dart' show normalizeXlsx;
 
 /// Фиксированные русские заголовки колонок (порядок = Excel 4.11, B..N).
 /// Подписи совпадают с подписями полей в UI материалов.
@@ -192,7 +198,7 @@ MaterialExcelPreview parseMaterialsExcel(
   List<int> bytes,
   CatalogStore<FilterMaterial> catalog,
 ) {
-  final excel = _decodeXlsx(bytes);
+  final excel = decodeXlsx(bytes);
   if (excel.tables.isEmpty) {
     throw const FormatException('В файле нет листов');
   }
@@ -207,7 +213,7 @@ MaterialExcelPreview parseMaterialsExcel(
     throw const FormatException('Лист пустой — нет строки заголовков');
   }
 
-  final header = rows.first.map((c) => _cellText(c)).toList();
+  final header = rows.first.map((c) => cellText(c)).toList();
   for (var i = 0; i < kMaterialExcelHeaders.length; i++) {
     final got = i < header.length ? header[i] : '';
     if (got != kMaterialExcelHeaders[i]) {
@@ -224,7 +230,7 @@ MaterialExcelPreview parseMaterialsExcel(
 
   for (var r = 1; r < rows.length; r++) {
     final cells = rows[r];
-    String cell(int i) => i < cells.length ? _cellText(cells[i]) : '';
+    String cell(int i) => i < cells.length ? cellText(cells[i]) : '';
     // Полностью пустые строки пропускаем молча (хвост таблицы).
     if (List.generate(kMaterialExcelHeaders.length, cell)
         .every((s) => s.isEmpty)) {
@@ -371,111 +377,4 @@ Future<int> applyMaterialsExcelImport(
       }));
       return removed;
   }
-}
-
-/// Текст ячейки: числа — в строку, null — пусто.
-String _cellText(Data? cell) {
-  final v = cell?.value;
-  if (v == null) return '';
-  if (v is IntCellValue) return '${v.value}';
-  if (v is DoubleCellValue) return '${v.value}';
-  if (v is BoolCellValue) return v.value ? 'Да' : 'Нет';
-  return v.toString().trim();
-}
-
-/// Декодирование .xlsx с запасным проходом для сторонних писателей
-/// (#65): если пакет excel падает, нормализуем архив в памяти
-/// ([normalizeXlsx]) и пробуем ещё раз. Исходный файл не изменяется;
-/// если не помогло — понятная [FormatException], без краша.
-Excel _decodeXlsx(List<int> bytes) {
-  try {
-    return Excel.decodeBytes(bytes);
-  } catch (_) {
-    try {
-      return Excel.decodeBytes(normalizeXlsx(bytes));
-    } catch (e) {
-      throw FormatException('Файл не читается как .xlsx: $e');
-    }
-  }
-}
-
-/// Нормализация .xlsx в памяти перед декодированием (issue #65).
-///
-/// Пакет excel 4.x падает на двух стандартных вариантах разметки,
-/// которые пишут сторонние инструменты (openpyxl и др.):
-///
-/// 1. Абсолютные `Target="/xl/…"` в файлах rels — пакет строит путь как
-///    `'xl/$target'` и получает `xl//xl/…`. Переписываем на относительные
-///    относительно каталога, которому принадлежит rels-файл.
-/// 2. Пустые inline-строки `<c t="inlineStr"></c>` (без дочернего `<t>`) —
-///    пакет делает `findAllElements('t').first` на пустом. Убираем атрибут
-///    `t="inlineStr"` у ячеек без содержимого — пустая ячейка валидна.
-///
-/// Если правок не потребовалось — возвращаются исходные байты.
-/// Исходный файл пользователя не изменяется (работаем с копией в памяти).
-List<int> normalizeXlsx(List<int> bytes) {
-  final archive = ZipDecoder().decodeBytes(bytes);
-  // archive 3.x: content у ArchiveFile только для чтения — собираем
-  // новый архив, подменяя изменённые файлы.
-  final out = Archive();
-  var changed = false;
-  for (final file in archive.files) {
-    if (!file.isFile) {
-      out.addFile(file);
-      continue;
-    }
-    final name = file.name;
-    String? fixed;
-    if (name.endsWith('.rels')) {
-      // Базовый каталог rels: "xl/_rels/workbook.xml.rels" → "xl",
-      // "_rels/.rels" → "".
-      final relsDir = name.substring(0, name.lastIndexOf('/')); // …/_rels
-      final base = relsDir.contains('/')
-          ? relsDir.substring(0, relsDir.lastIndexOf('/'))
-          : '';
-      final content = utf8.decode(file.content as List<int>);
-      fixed = content.replaceAllMapped(
-        RegExp(r'Target="(/[^"]*)"'),
-        (m) => 'Target="${_relativeTo(m[1]!, base)}"',
-      );
-      if (fixed == content) fixed = null;
-    } else if (name.startsWith('xl/worksheets/') && name.endsWith('.xml')) {
-      final content = utf8.decode(file.content as List<int>);
-      fixed = content.replaceAllMapped(
-        RegExp(r'(<c\b[^>]*?)\s*t="inlineStr"([^>]*?)(/>|>\s*</c>)'),
-        (m) => '${m[1]}${m[2]}${m[3]}',
-      );
-      if (fixed == content) fixed = null;
-    }
-    if (fixed != null) {
-      final data = utf8.encode(fixed);
-      out.addFile(ArchiveFile(name, data.length, data));
-      changed = true;
-    } else {
-      out.addFile(file);
-    }
-  }
-  if (!changed) return bytes;
-  final encoded = ZipEncoder().encode(out);
-  if (encoded == null) {
-    throw const FormatException('Не удалось пересобрать .xlsx');
-  }
-  return encoded;
-}
-
-/// Путь [abs] (начинается с «/») относительно каталога [base].
-/// "/xl/worksheets/sheet1.xml" при base="xl" → "worksheets/sheet1.xml".
-String _relativeTo(String abs, String base) {
-  final parts = abs.split('/').where((s) => s.isNotEmpty).toList();
-  final baseParts = base.isEmpty ? const <String>[] : base.split('/');
-  var common = 0;
-  while (common < baseParts.length &&
-      common < parts.length &&
-      parts[common] == baseParts[common]) {
-    common++;
-  }
-  return [
-    ...List.filled(baseParts.length - common, '..'),
-    ...parts.sublist(common),
-  ].join('/');
 }

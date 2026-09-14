@@ -1,13 +1,18 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../data/catalog_store.dart';
 import '../data/dust.dart';
+import '../data/dust_excel.dart';
 import '../data/material.dart' as mat;
 import 'materials_screen.dart' show ProvenanceChip;
 
 /// Экран справочника пыли: список, поиск, фильтр по характеру, сортировка,
-/// CRUD, экспорт/импорт JSON. По образцу экрана материалов (#22);
+/// CRUD, экспорт/импорт JSON и Excel. По образцу экрана материалов (#22);
 /// хранилище — тот же [CatalogStore].
 class DustScreen extends StatefulWidget {
   final CatalogStore<DustType> catalog;
@@ -56,6 +61,160 @@ class _DustScreenState extends State<DustScreen> {
     // Делимся только своими записями (без примеров) — #116, часть 2.
     await Share.share(catalog.exportJsonForShare(),
         subject: 'Справочник пыли (JSON)');
+  }
+
+  /// Есть ли записи без метки «пример» — по ним выбирается название
+  /// пункта меню: «Скачать шаблон» при нуле своих записей (#116).
+  bool get _hasOwnRecords =>
+      catalog.allItems.any((d) => !catalog.isExample(d.name));
+
+  /// Экспорт справочника пыли в .xlsx и шаринг файла (#122, пункт A7).
+  Future<void> _exportExcel() async {
+    try {
+      // Фильтр ставится НА МЕСТЕ ВЫЗОВА (#116, часть 2): уходят только
+      // записи без метки «пример». Внутрь exportDustExcel фильтр не
+      // кладём — функция остаётся чистым экспортёром списка.
+      final own =
+          catalog.allItems.where((d) => !catalog.isExample(d.name)).toList();
+      final bytes = exportDustExcel(own);
+      final dir = await getTemporaryDirectory();
+      final file = File(
+          '${dir.path}/dust_${DateTime.now().millisecondsSinceEpoch}.xlsx');
+      await file.writeAsBytes(bytes);
+      await Share.shareXFiles([XFile(file.path)],
+          text: 'Справочник пыли (Excel)');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content:
+                Text('Выгружены только ваши записи — примеры не выгружаются')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Ошибка экспорта: $e')));
+      }
+    }
+  }
+
+  /// Импорт из .xlsx: выбор файла → разбор → предпросмотр → режим
+  /// (#122, пункт A7).
+  Future<void> _importExcel() async {
+    final picked = await FilePicker.platform.pickFiles(
+      dialogTitle: 'Импорт справочника пыли',
+      type: FileType.custom,
+      allowedExtensions: ['xlsx'],
+      withData: true,
+    );
+    if (picked == null || picked.files.isEmpty || !mounted) return;
+    try {
+      final f = picked.files.first;
+      final bytes = f.bytes ?? await File(f.path!).readAsBytes();
+      final preview = parseDustExcel(bytes, catalog);
+      if (!mounted) return;
+      final mode = await _showImportPreview(preview);
+      if (mode == null || !mounted) return;
+      await applyDustExcelImport(catalog, preview, mode);
+      if (mounted) {
+        final removed =
+            mode == DustImportMode.replace ? preview.removedOnReplace : 0;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('Импортировано: добавлено ${preview.added}, '
+                'обновлено ${preview.updated}'
+                '${removed > 0 ? ', удалено $removed' : ''}')));
+      }
+    } on FormatException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Ошибка импорта: ${e.message}')));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Ошибка импорта: $e')));
+      }
+    }
+  }
+
+  /// Предпросмотр импорта: счётчики, ошибки строк, выбор режима.
+  /// Возвращает выбранный режим или null (отмена).
+  ///
+  /// Кнопки применения не показываются, пока в файле есть ошибки строк:
+  /// импорт применяется целиком или не применяется вовсе (#122, пункт A4).
+  Future<DustImportMode?> _showImportPreview(DustExcelPreview preview) async {
+    final mode = await showDialog<DustImportMode>(
+      context: context,
+      builder: (ctx) {
+        final errorColor = Theme.of(ctx).colorScheme.error;
+        return AlertDialog(
+          title: const Text('Импорт Excel: предпросмотр'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: ListView(shrinkWrap: true, children: [
+              Text('Прочитано строк: ${preview.totalRows}'),
+              Text('Добавится: ${preview.added}'),
+              Text('Обновится: ${preview.updated}'),
+              Text('Будет удалено: ${preview.removedOnReplace}'),
+              if (preview.examplesEjected > 0)
+                Text('Вытеснится примеров: ${preview.examplesEjected}'),
+              Text('Ошибок: ${preview.errors.length}',
+                  style: preview.errors.isEmpty
+                      ? null
+                      : TextStyle(color: errorColor)),
+              if (preview.errors.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                for (final e in preview.errors)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: Text('$e', style: TextStyle(color: errorColor)),
+                  ),
+                const SizedBox(height: 8),
+                Text('Файл с ошибками не применяется: исправьте строки '
+                    'и повторите импорт.',
+                    style: TextStyle(color: errorColor)),
+              ],
+              if (preview.items.isEmpty && preview.errors.isEmpty) ...[
+                const SizedBox(height: 8),
+                Text('Нет валидных записей — применять нечего.',
+                    style: TextStyle(color: errorColor)),
+              ],
+            ]),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Отмена')),
+            if (preview.items.isNotEmpty && preview.errors.isEmpty) ...[
+              OutlinedButton(
+                  onPressed: () => Navigator.pop(ctx, DustImportMode.replace),
+                  child: const Text('Заменить всё')),
+              FilledButton(
+                  onPressed: () => Navigator.pop(ctx, DustImportMode.merge),
+                  child: const Text('Объединить')),
+            ],
+          ],
+        );
+      },
+    );
+    if (mode != DustImportMode.replace || !mounted) return mode;
+    // «Заменить весь справочник» — явное подтверждение с числом удаляемых.
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Заменить весь справочник?'),
+        content: Text('Текущий справочник будет заменён содержимым файла. '
+            'Будут удалены ${preview.removedOnReplace} существующих записей. '
+            'Скрытые записи и примеры не вернутся.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Отмена')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Заменить')),
+        ],
+      ),
+    );
+    return confirmed == true ? DustImportMode.replace : null;
   }
 
   Future<void> _import() async {
@@ -141,6 +300,10 @@ class _DustScreenState extends State<DustScreen> {
                   _export();
                 case 'import':
                   _import();
+                case 'exportExcel':
+                  _exportExcel();
+                case 'importExcel':
+                  _importExcel();
                 case 'removeExamples':
                   _removeAllExamples();
               }
@@ -149,6 +312,13 @@ class _DustScreenState extends State<DustScreen> {
               const PopupMenuItem(value: 'export', child: Text('Экспорт JSON')),
               const PopupMenuItem(
                   value: 'import', child: Text('Импорт JSON (заменить)')),
+              PopupMenuItem(
+                  value: 'exportExcel',
+                  child: Text(_hasOwnRecords
+                      ? 'Экспорт Excel (.xlsx)'
+                      : 'Скачать шаблон')),
+              const PopupMenuItem(
+                  value: 'importExcel', child: Text('Импорт Excel (.xlsx)')),
               if (catalog.hasExamples)
                 const PopupMenuItem(
                     value: 'removeExamples',
