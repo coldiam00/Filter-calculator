@@ -175,8 +175,11 @@ void main() {
       expect(find.text('Ошибок: 1'), findsOneWidget);
       expect(find.textContaining('Строка 3:'), findsOneWidget);
       expect(find.textContaining('вне диапазона 0.2–3.0'), findsOneWidget);
+      // Правило названо прямым текстом: при ошибках не применится ничего.
       expect(
-          find.textContaining('Файл с ошибками не применяется'),
+          find.text('Пока в файле есть ошибки, из него не применится '
+              'ничего: ни новые записи, ни обновления. Исправьте строки '
+              'и повторите импорт.'),
           findsOneWidget);
       // Кнопок применения нет — импорт целиком или никак.
       expect(find.text('Объединить'), findsNothing);

@@ -168,8 +168,12 @@ class _DustScreenState extends State<DustScreen> {
                     child: Text('$e', style: TextStyle(color: errorColor)),
                   ),
                 const SizedBox(height: 8),
-                Text('Файл с ошибками не применяется: исправьте строки '
-                    'и повторите импорт.',
+                // Асимметрия с материалами осознанная (#122, A4): при
+                // ошибках не применится НИЧЕГО — об этом сказано прямым
+                // текстом, а не намёком «часть строк пропущена».
+                Text('Пока в файле есть ошибки, из него не применится '
+                    'ничего: ни новые записи, ни обновления. Исправьте '
+                    'строки и повторите импорт.',
                     style: TextStyle(color: errorColor)),
               ],
               if (preview.items.isEmpty && preview.errors.isEmpty) ...[
