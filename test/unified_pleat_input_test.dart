@@ -458,7 +458,7 @@ void main() {
     }
 
     test('byBeta и byArea: текст побайтно совпадает с эталоном, '
-        'снятым с main (d2a06b3)', () {
+        'снятым с main (d2a06b3), подпись β переснята в #136', () {
       final cases = <(ModeDef, CalcMode, Map<String, double>,
           MaterialSnapshot, WorkMode, String)>[
         (kModes[0], CalcMode.byBeta, cylValuesBeta, m704, WorkMode.pulse,
@@ -497,7 +497,8 @@ void main() {
 
 // Эталонные тексты отчётов, снятые с main (d2a06b3, код 2.1.1 + byN
 // движка) probe-тестом: 4 режима при тех же входах. Строка даты
-// заменена <DATE> — volatile; всё остальное побайтно.
+// заменена <DATE> — volatile; всё остальное побайтно, кроме строки
+// подписи β — она переснята в #136 (переименование подписи поля).
 
 const _goldenCylBeta = '''
 КАЛЬКУЛЯТОР КАРТРИДЖНЫХ ФИЛЬТРОВ v4.11
