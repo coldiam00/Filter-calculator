@@ -59,8 +59,17 @@ class _DustScreenState extends State<DustScreen> {
 
   Future<void> _export() async {
     // Делимся только своими записями (без примеров) — #116, часть 2.
-    await Share.share(catalog.exportJsonForShare(),
-        subject: 'Справочник пыли (JSON)');
+    try {
+      await Share.share(catalog.exportJsonForShare(),
+          subject: 'Справочник пыли (JSON)');
+    } catch (e) {
+      // #113: отказ платформенного шаринга — снекбар, а не непойманное
+      // исключение (образец — находка №5 из #104, mode_screen._share).
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('Не удалось отправить справочник пыли: $e')));
+      }
+    }
   }
 
   /// Есть ли записи без метки «пример» — по ним выбирается название

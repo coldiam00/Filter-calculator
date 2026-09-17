@@ -60,7 +60,16 @@ class _MaterialsScreenState extends State<MaterialsScreen> {
   Future<void> _export() async {
     // Делимся только своими записями (без примеров) — #116, часть 2.
     final json = catalog.exportJsonForShare();
-    await Share.share(json, subject: 'Справочник материалов (JSON)');
+    try {
+      await Share.share(json, subject: 'Справочник материалов (JSON)');
+    } catch (e) {
+      // #113: отказ платформенного шаринга — снекбар, а не непойманное
+      // исключение (образец — находка №5 из #104, mode_screen._share).
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('Не удалось отправить справочник материалов: $e')));
+      }
+    }
   }
 
   /// Экспорт всего справочника в .xlsx и шаринг файла (#62).
