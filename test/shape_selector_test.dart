@@ -132,19 +132,19 @@ void main() {
 
     testWidgets('тройка гофрировки локальна для формы', (tester) async {
       await pumpCalc(tester);
-      await expandSection(tester, 'Гофрировка', 'Pleat ratio (β)');
+      await expandSection(tester, 'Гофрировка', 'Отношение H/W (β)');
       await enter(tester, 'Площадь фильтрации целевая (A)', '12');
 
       await tester.tap(find.text('Конус').first);
       await tester.pumpAndSettle();
-      await expandSection(tester, 'Гофрировка', 'Pleat ratio (β)');
+      await expandSection(tester, 'Гофрировка', 'Отношение H/W (β)');
       expect(ctrlOf(tester, 'Площадь фильтрации целевая (A)').text,
           isNot('12'),
           reason: 'A цилиндра не переносится на конус');
 
       await tester.tap(find.text('Цилиндр').first);
       await tester.pumpAndSettle();
-      await expandSection(tester, 'Гофрировка', 'Pleat ratio (β)');
+      await expandSection(tester, 'Гофрировка', 'Отношение H/W (β)');
       expect(ctrlOf(tester, 'Площадь фильтрации целевая (A)').text, '12');
     });
 

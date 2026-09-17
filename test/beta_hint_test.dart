@@ -57,7 +57,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // Иконка «Подсказка» (info_outline) у поля β — единственная у этого поля.
-    final betaField = find.widgetWithText(TextField, 'Pleat ratio (β)');
+    final betaField = find.widgetWithText(TextField, 'Отношение H/W (β)');
     final hintIcon = find.descendant(
         of: betaField, matching: find.byIcon(Icons.info_outline));
     expect(hintIcon, findsOneWidget,

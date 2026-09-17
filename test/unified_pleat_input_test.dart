@@ -25,7 +25,7 @@ void main() {
   TextEditingController ctrlOf(WidgetTester tester, String label) =>
       tester.widget<TextField>(field(label)).controller!;
 
-  const betaLabel = 'Pleat ratio (β)';
+  const betaLabel = 'Отношение H/W (β)';
   const areaLabel = 'Площадь фильтрации целевая (A)';
   const nLabel = 'Число гофр — всего (N)';
 
@@ -487,7 +487,7 @@ void main() {
       expect(text, contains('  Режим ввода: по числу гофр'));
       expect(text, contains('  Число гофр — всего (N): 125 шт'));
       // Неводящие поля тройки в «Исходные данные» не попадают.
-      expect(text, isNot(contains('Pleat ratio (β):')));
+      expect(text, isNot(contains('Отношение H/W (β):')));
       expect(text, isNot(contains('Площадь фильтрации целевая (A):')));
       // «Отклонение от цели» в byN не выводится (как в byBeta).
       expect(text, isNot(contains('Отклонение от цели')));
@@ -508,7 +508,7 @@ const _goldenCylBeta = '''
   Высота картриджа (L): 600 мм
   Внешний диаметр гофры (D_out): 400 мм
   Внутренний диаметр гофры (D_in): 260 мм
-  Pleat ratio (β): 7.00 —
+  Отношение H/W (β): 7.00 —
   Толщина материала (t): 0.46 мм
   Высота крышек суммарная (h): 35.00 мм
   Коэфф. использования площади (k_eff): 1.00 —
@@ -616,7 +616,7 @@ const _goldenConeBeta = '''
   Внешний диаметр ВЕРХ (D_out_top): 338 мм
   Внешний диаметр НИЗ (D_out_bottom): 225 мм
   Внутренний диаметр НИЗ (D_in_bottom): 135.47 мм
-  Pleat ratio (β): 3.00 —
+  Отношение H/W (β): 3.00 —
   Толщина материала (t): 0.90 мм
   Высота крышек суммарная (h): 35.00 мм
   Коэфф. использования площади (k_eff): 1.00 —

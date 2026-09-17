@@ -26,7 +26,7 @@ void main() {
   TextEditingController ctrlOf(WidgetTester tester, String label) =>
       tester.widget<TextField>(field(label)).controller!;
 
-  const betaLabel = 'Pleat ratio (β)';
+  const betaLabel = 'Отношение H/W (β)';
   const areaLabel = 'Площадь фильтрации целевая (A)';
   const nLabel = 'Число гофр — всего (N)';
   const densityLabel = 'Плотность гофр (на 10 см)';
@@ -191,7 +191,7 @@ void main() {
       expect(text, contains('  Режим ввода: по плотности гофр'));
       // Неводящие поля четвёрки в «Исходные данные» не попадают.
       expect(text, isNot(contains('  Число гофр — всего (N):')));
-      expect(text, isNot(contains('  Pleat ratio (β):')));
+      expect(text, isNot(contains('  Отношение H/W (β):')));
       // Полное N — в результатах, строка #63 не тронута.
       expect(text, contains('  Число гофр (N): 59 шт'));
     });

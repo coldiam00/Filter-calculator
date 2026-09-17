@@ -502,7 +502,7 @@ const _pOutMeasured = FieldDef(
 
 FieldDef _beta(String hint, double def) => FieldDef(
       key: 'beta',
-      label: 'Pleat ratio (β)',
+      label: 'Отношение H/W (β)',
       unit: '—',
       hint: hint,
       defaultValue: def,
