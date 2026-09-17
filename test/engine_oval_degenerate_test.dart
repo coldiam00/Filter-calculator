@@ -5,12 +5,20 @@ import 'package:flutter_test/flutter_test.dart';
 /// ПОБИТНО тот же результат.
 ///
 /// Все поля CalcResult сравниваются на точное равенство, кроме:
+///  - perimeterInner: относительный допуск 1e-12 + абсолютный 1e-9 мм
+///    (овал — Штейнер pOut − 2πH, цилиндр — π·D_in; две float-формулы
+///    одной величины, до ~2 ulp);
 ///  - pitchInner: относительный допуск 1e-12 + абсолютный 1e-9 мм
 ///    (овал считает его как W_in_min = W_факт·(ρ_min−H)/ρ_min, цилиндр —
 ///    как π·D_in/N; две float-формулы одной величины, до ~32 ulp на
 ///    глубокой сердцевине из-за сокращения разрядов в ρ_min−H);
 ///  - densityRefDiameter: у овала null по замыслу (опора — наружный
-///    контур), у цилиндра D — сравнивается только индивидуально.
+///    контур), у цилиндра D — сравнивается только индивидуально;
+///  - curvatureRadiusMin: у цилиндра null, у вырожденного овала a
+///    (радиус; minCurvatureRadius(a, a) = a·a/a даёт a побитно) —
+///    сравнивается индивидуально, побитно против a.
+///
+/// perimeterOuter сравнивается побитно, наравне с остальными полями.
 ///
 /// pleatStatus сравнивается ПОБИТНО, без послаблений: порог 2t+gap
 /// перекидывается только в окрестности шириной в десятки ulp (мера нуль).
@@ -35,7 +43,7 @@ void main() {
             final label = '$mode D=$d dIn=$dIn ${cfg.name}';
             final rc = FilterCalculator.calculate(_cyl(mode, d, dIn, cfg));
             final ro = FilterCalculator.calculate(_oval(mode, d, dIn, cfg));
-            final (rel, abs) = _compare(rc, ro, label);
+            final (rel, abs) = _compare(rc, ro, label, d);
             if (rel > maxRel) {
               maxRel = rel;
               maxAbs = abs;
@@ -182,7 +190,10 @@ CalcInputs _oval(CalcMode mode, double d, double dIn, _Cfg c) => CalcInputs(
 
 /// Сравнивает результат овала с цилиндром; возвращает (rel, abs)
 /// расхождение pitchInner. Бросает на любом расхождении прочих полей.
-(double, double) _compare(CalcResult rc, CalcResult ro, String label) {
+/// [aOut] — наружная ось/диаметр сетки (для овала aOut, для цилиндра D_out):
+/// у вырожденного овала ρ_min = a = aOut / 2.
+(double, double) _compare(CalcResult rc, CalcResult ro, String label,
+    double aOut) {
   void same(Object? a, Object? b, String field) =>
       expect(a, b, reason: '$label: поле $field разошлось');
 
@@ -193,6 +204,7 @@ CalcInputs _oval(CalcMode mode, double d, double dIn, _Cfg c) => CalcInputs(
   same(ro.pitchCalc, rc.pitchCalc, 'pitchCalc');
   same(ro.pleatCount, rc.pleatCount, 'pleatCount');
   same(ro.pleatDensityFact, rc.pleatDensityFact, 'pleatDensityFact');
+  same(ro.perimeterOuter, rc.perimeterOuter, 'perimeterOuter');
   same(ro.pitchFact, rc.pitchFact, 'pitchFact');
   same(ro.betaFact, rc.betaFact, 'betaFact');
   same(ro.pleatLength, rc.pleatLength, 'pleatLength');
@@ -227,6 +239,22 @@ CalcInputs _oval(CalcMode mode, double d, double dIn, _Cfg c) => CalcInputs(
   // densityRefDiameter: овал null (опора — наружный контур), цилиндр D.
   expect(ro.densityRefDiameter, isNull, reason: '$label: у овала null');
   expect(rc.densityRefDiameter, isNotNull, reason: '$label: у цилиндра D');
+
+  // curvatureRadiusMin: у цилиндра null, у вырожденного овала a (радиус).
+  // minCurvatureRadius(a, a) = a·a/a даёт a побитно — сравнение побитное.
+  expect(rc.curvatureRadiusMin, isNull, reason: '$label: у цилиндра ρ_min нет');
+  expect(ro.curvatureRadiusMin, aOut / 2,
+      reason: '$label: у вырожденного овала ρ_min = a');
+
+  // perimeterInner: относительный 1e-12 + абсолютный 1e-9 мм
+  // (овал — Штейнер pOut − 2πH, цилиндр — π·D_in; две float-формулы одной
+  // величины, до ~2 ulp — не побитно).
+  final pio = ro.perimeterInner!;
+  final pic = rc.perimeterInner!;
+  final pAbs = (pio - pic).abs();
+  final pRel = pAbs / pic.abs();
+  expect(pAbs, lessThan(1e-9), reason: '$label: |ΔperimeterInner| = $pAbs мм');
+  expect(pRel, lessThan(1e-12), reason: '$label: rel(perimeterInner) = $pRel');
 
   // pitchInner: относительный 1e-12 + абсолютный 1e-9 мм.
   final co = ro.pitchInner!;
