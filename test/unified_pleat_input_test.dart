@@ -25,7 +25,7 @@ void main() {
   TextEditingController ctrlOf(WidgetTester tester, String label) =>
       tester.widget<TextField>(field(label)).controller!;
 
-  const betaLabel = 'Pleat ratio (β)';
+  const betaLabel = 'Отношение H/W (β)';
   const areaLabel = 'Площадь фильтрации целевая (A)';
   const nLabel = 'Число гофр — всего (N)';
 
@@ -458,7 +458,7 @@ void main() {
     }
 
     test('byBeta и byArea: текст побайтно совпадает с эталоном, '
-        'снятым с main (d2a06b3)', () {
+        'снятым с main (d2a06b3), подпись β переснята в #136', () {
       final cases = <(ModeDef, CalcMode, Map<String, double>,
           MaterialSnapshot, WorkMode, String)>[
         (kModes[0], CalcMode.byBeta, cylValuesBeta, m704, WorkMode.pulse,
@@ -487,7 +487,7 @@ void main() {
       expect(text, contains('  Режим ввода: по числу гофр'));
       expect(text, contains('  Число гофр — всего (N): 125 шт'));
       // Неводящие поля тройки в «Исходные данные» не попадают.
-      expect(text, isNot(contains('Pleat ratio (β):')));
+      expect(text, isNot(contains('Отношение H/W (β):')));
       expect(text, isNot(contains('Площадь фильтрации целевая (A):')));
       // «Отклонение от цели» в byN не выводится (как в byBeta).
       expect(text, isNot(contains('Отклонение от цели')));
@@ -497,7 +497,8 @@ void main() {
 
 // Эталонные тексты отчётов, снятые с main (d2a06b3, код 2.1.1 + byN
 // движка) probe-тестом: 4 режима при тех же входах. Строка даты
-// заменена <DATE> — volatile; всё остальное побайтно.
+// заменена <DATE> — volatile; всё остальное побайтно, кроме строки
+// подписи β — она переснята в #136 (переименование подписи поля).
 
 const _goldenCylBeta = '''
 КАЛЬКУЛЯТОР КАРТРИДЖНЫХ ФИЛЬТРОВ v4.11
@@ -508,7 +509,7 @@ const _goldenCylBeta = '''
   Высота картриджа (L): 600 мм
   Внешний диаметр гофры (D_out): 400 мм
   Внутренний диаметр гофры (D_in): 260 мм
-  Pleat ratio (β): 7.00 —
+  Отношение H/W (β): 7.00 —
   Толщина материала (t): 0.46 мм
   Высота крышек суммарная (h): 35.00 мм
   Коэфф. использования площади (k_eff): 1.00 —
@@ -616,7 +617,7 @@ const _goldenConeBeta = '''
   Внешний диаметр ВЕРХ (D_out_top): 338 мм
   Внешний диаметр НИЗ (D_out_bottom): 225 мм
   Внутренний диаметр НИЗ (D_in_bottom): 135.47 мм
-  Pleat ratio (β): 3.00 —
+  Отношение H/W (β): 3.00 —
   Толщина материала (t): 0.90 мм
   Высота крышек суммарная (h): 35.00 мм
   Коэфф. использования площади (k_eff): 1.00 —
