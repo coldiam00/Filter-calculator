@@ -117,6 +117,11 @@ class _DustScreenState extends State<DustScreen> {
     if (picked == null || picked.files.isEmpty || !mounted) return;
     try {
       final f = picked.files.first;
+      // #113: file_picker может вернуть запись без байтов и без пути —
+      // тогда `f.path!` давал «Null check operator used on a null value».
+      if (f.bytes == null && f.path == null) {
+        throw const FormatException('Не удалось прочитать выбранный файл');
+      }
       final bytes = f.bytes ?? await File(f.path!).readAsBytes();
       final preview = parseDustExcel(bytes, catalog);
       if (!mounted) return;
