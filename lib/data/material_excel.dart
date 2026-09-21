@@ -344,6 +344,11 @@ Future<int> applyMaterialsExcelImport(
   MaterialExcelPreview preview,
   MaterialImportMode mode,
 ) async {
+  if (preview.errors.isNotEmpty) {
+    throw ArgumentError('Файл содержит ошибки '
+        '(${preview.errors.length} строк) — импорт не применяется '
+        'частично: исправьте строки и повторите');
+  }
   switch (mode) {
     case MaterialImportMode.merge:
       for (final m in preview.items) {
