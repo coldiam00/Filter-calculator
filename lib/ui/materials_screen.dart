@@ -203,8 +203,13 @@ class _MaterialsScreenState extends State<MaterialsScreen> {
                     padding: const EdgeInsets.only(bottom: 2),
                     child: Text('$e', style: TextStyle(color: errorColor)),
                   ),
+                const SizedBox(height: 8),
+                Text('Пока в файле есть ошибки, из него не применится '
+                    'ничего: ни новые записи, ни обновления. Исправьте '
+                    'строки и повторите импорт.',
+                    style: TextStyle(color: errorColor)),
               ],
-              if (preview.items.isEmpty) ...[
+              if (preview.items.isEmpty && preview.errors.isEmpty) ...[
                 const SizedBox(height: 8),
                 Text('Нет валидных записей — применять нечего.',
                     style: TextStyle(color: errorColor)),
@@ -215,7 +220,7 @@ class _MaterialsScreenState extends State<MaterialsScreen> {
             TextButton(
                 onPressed: () => Navigator.pop(ctx),
                 child: const Text('Отмена')),
-            if (preview.items.isNotEmpty) ...[
+            if (preview.items.isNotEmpty && preview.errors.isEmpty) ...[
               OutlinedButton(
                   onPressed: () =>
                       Navigator.pop(ctx, MaterialImportMode.replace),

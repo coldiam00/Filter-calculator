@@ -267,12 +267,10 @@ void main() {
   });
 
   group('отчёт об ошибках', () {
-    test('битая строка: номер и причина в отчёте, остальные применились',
-        () async {
+    test('битая строка: номер и причина в отчёте', () async {
       final dir = tempDir();
       final store = makeStore(dir);
       await store.load();
-      final before = store.items.length;
       final bytes = buildExcel([
         row(name: 'Хороший1'),
         row(name: 'Плохой', t: 'не число!'),
@@ -291,12 +289,10 @@ void main() {
           preview.errors.firstWhere((e) => e.row == 4).reason,
           contains('Плотность вне диапазона'));
 
-      await applyMaterialsExcelImport(
-          store, preview, MaterialImportMode.merge);
-      expect(store.items.length, before + 2);
-      expect(store.find('Хороший1'), isNotNull);
-      expect(store.find('Хороший2'), isNotNull);
-      expect(store.find('Плохой'), isNull);
+      expect(
+          () => applyMaterialsExcelImport(
+              store, preview, MaterialImportMode.merge),
+          throwsA(isA<ArgumentError>()));
     });
 
     test('не тот формат (другие заголовки) — FormatException', () async {
@@ -328,10 +324,10 @@ void main() {
       expect(preview.items[0].t, 0.46);
       expect(preview.errors.map((e) => e.row), containsAll([4, 5]));
 
-      await applyMaterialsExcelImport(store, preview, MaterialImportMode.merge);
-      expect(store.find('М704')!.perm, 999);
-      expect(store.isModified('М704'), isTrue);
-      expect(store.find('Новый материал X'), isNotNull);
+      expect(
+          () => applyMaterialsExcelImport(
+              store, preview, MaterialImportMode.merge),
+          throwsA(isA<ArgumentError>()));
     });
   });
 
@@ -482,6 +478,33 @@ void main() {
       expect(preview.errors, isEmpty);
       expect(preview.totalRows, 0);
       expect(preview.items, isEmpty);
+    });
+  });
+
+  group('целиком или ничего (#150)', () {
+    test('applyMaterialsExcelImport бросает ArgumentError при ошибках строк',
+        () async {
+      final dir = tempDir();
+      final store = makeStore(dir);
+      await store.load();
+      final before = store.items.length;
+      final bytes = buildExcel([
+        row(name: 'Хороший'),
+        row(name: 'Плохой', t: 'не число!'),
+      ]);
+      final preview = parseMaterialsExcel(bytes, store);
+      expect(preview.errors, isNotEmpty);
+
+      expect(
+          () => applyMaterialsExcelImport(
+              store, preview, MaterialImportMode.merge),
+          throwsA(isA<ArgumentError>()));
+      expect(
+          () => applyMaterialsExcelImport(
+              store, preview, MaterialImportMode.replace),
+          throwsA(isA<ArgumentError>()));
+      expect(store.items.length, before);
+      expect(store.find('Хороший'), isNull);
     });
   });
 }
