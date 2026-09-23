@@ -1,7 +1,7 @@
 name: filter_calculator
 description: "Калькулятор картриджных фильтров — расчёт оптимальных параметров воздушных фильтров (порт Excel v4.11)."
 publish_to: "none"
-version: 2.4.1+10
+version: 2.5.0+11
 
 environment:
   sdk: ^3.5.0
