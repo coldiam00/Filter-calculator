@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../data/settings_excel.dart';
 import '../data/settings_store.dart';
+import '../theme.dart';
 
 /// Экран «Настройки»: предельная удельная нагрузка — потолок допустимой
 /// скорости (#117, шаг 3). Константа конструкции C после #117 больше не
@@ -242,9 +243,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ]),
         if (_saved)
-          const Padding(
-            padding: EdgeInsets.only(top: 4),
-            child: Text('Сохранено', style: TextStyle(color: Colors.green)),
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text('Сохранено',
+                style: TextStyle(color: statusOkColor(context))),
           ),
         const SizedBox(height: 20),
         const Divider(),

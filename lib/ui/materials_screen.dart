@@ -8,6 +8,7 @@ import 'package:share_plus/share_plus.dart';
 import '../data/catalog_store.dart';
 import '../data/material.dart' as mat;
 import '../data/material_excel.dart';
+import '../theme.dart';
 
 /// Экран справочника материалов: список с группировкой, поиск,
 /// фильтр по группе, сортировка, CRUD, экспорт/импорт JSON.
@@ -446,20 +447,24 @@ class _MaterialTile extends StatelessWidget {
       subtitle: mat.FilterMaterial.isBlank(m.process) ? null : Text(m.process),
       trailing: Row(mainAxisSize: MainAxisSize.min, children: [
         if (catalog.isModified(m.name))
-          const Tooltip(message: 'Изменён относительно заводского',
-              child: Icon(Icons.edit_note, color: Colors.blueGrey)),
+          Tooltip(
+              message: 'Изменён относительно заводского',
+              child: Icon(Icons.edit_note,
+                  color: statusSecondaryColor(context))),
         ...m.provenance.entries
             .where((e) => e.value.tag == mat.Provenance.provisional)
             .take(1)
-            .map((_) => const Tooltip(
+            .map((_) => Tooltip(
                 message: 'Есть предварительные значения',
-                child: Icon(Icons.warning_amber, color: Colors.amber))),
+                child: Icon(Icons.warning_amber,
+                    color: statusWarnColor(context)))),
         ...m.provenance.entries
             .where((e) => e.value.tag == mat.Provenance.fieldVerified)
             .take(1)
-            .map((_) => const Tooltip(
+            .map((_) => Tooltip(
                 message: 'Есть проверенные на объекте значения',
-                child: Icon(Icons.check_circle, color: Colors.green))),
+                child: Icon(Icons.check_circle,
+                    color: statusOkColor(context)))),
       ]),
       onTap: onTap,
     );
@@ -477,9 +482,9 @@ class ProvenanceChip extends StatelessWidget {
   Widget build(BuildContext context) {
     switch (mark.tag) {
       case mat.Provenance.provisional:
-        return const _Chip(
+        return _Chip(
             icon: Icons.warning_amber,
-            color: Colors.amber,
+            color: statusWarnColor(context),
             text: 'предварительное значение');
       case mat.Provenance.fieldVerified:
         final details = [
@@ -488,17 +493,17 @@ class ProvenanceChip extends StatelessWidget {
         ].join(', ');
         return _Chip(
             icon: Icons.check_circle,
-            color: Colors.green,
+            color: statusOkColor(context),
             text: details.isEmpty ? 'проверено на объекте' : details);
       case mat.Provenance.passport:
-        return const _Chip(
+        return _Chip(
             icon: Icons.description_outlined,
-            color: Colors.blueGrey,
+            color: statusSecondaryColor(context),
             text: 'паспорт');
       case mat.Provenance.measured:
-        return const _Chip(
+        return _Chip(
             icon: Icons.science_outlined,
-            color: Colors.blueGrey,
+            color: statusSecondaryColor(context),
             text: 'измерено');
     }
   }
@@ -573,16 +578,16 @@ class MaterialDetailScreen extends StatelessWidget {
           style: Theme.of(context).textTheme.labelLarge,
         ),
         if (catalog.isExample(m.name))
-          const Padding(
-            padding: EdgeInsets.only(top: 4),
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
             child: Text('Пример — только для чтения',
-                style: TextStyle(color: Colors.blueGrey)),
+                style: TextStyle(color: statusSecondaryColor(context))),
           ),
         if (catalog.isModified(m.name))
-          const Padding(
-            padding: EdgeInsets.only(top: 4),
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
             child: Text('Изменён относительно заводского',
-                style: TextStyle(color: Colors.blueGrey)),
+                style: TextStyle(color: statusSecondaryColor(context))),
           ),
         const SizedBox(height: 12),
         for (final e in values.entries)
@@ -636,12 +641,12 @@ class MaterialDetailScreen extends StatelessWidget {
               },
             ),
           OutlinedButton.icon(
-            icon: const Icon(Icons.delete_outline, color: Colors.red),
+            icon: Icon(Icons.delete_outline, color: statusErrorColor(context)),
             label: Text(
                 catalog.isExample(m.name)
                     ? 'Удалить'
                     : (catalog.isBuiltin(m.name) ? 'Скрыть' : 'Удалить'),
-                style: const TextStyle(color: Colors.red)),
+                style: TextStyle(color: statusErrorColor(context))),
             onPressed: () async {
               final isExample = catalog.isExample(m.name);
               final builtin = catalog.isBuiltin(m.name);
@@ -809,18 +814,19 @@ class _MaterialEditScreenState extends State<MaterialEditScreen> {
           for (final e in _errors)
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
-              child: Text(e, style: const TextStyle(color: Colors.red)),
+              child: Text(e, style: TextStyle(color: statusErrorColor(context))),
             ),
         if (_warnings.isNotEmpty)
           for (final w in _warnings)
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
               child: Row(children: [
-                const Icon(Icons.warning_amber, size: 16, color: Colors.amber),
+                Icon(Icons.warning_amber,
+                    size: 16, color: statusWarnColor(context)),
                 const SizedBox(width: 6),
                 Expanded(
-                    child:
-                        Text(w, style: const TextStyle(color: Colors.amber))),
+                    child: Text(w,
+                        style: TextStyle(color: statusWarnColor(context)))),
               ]),
             ),
         _field(_name, 'Название (ключ, уникально)'),

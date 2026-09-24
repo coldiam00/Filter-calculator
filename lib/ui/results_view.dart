@@ -330,7 +330,12 @@ class _ResultsViewState extends State<ResultsView> {
       ]),
       const SizedBox(height: 4),
       if (v != null && vAllowed != null) ...[
-        _SpeedScale(v: v, vAllowed: vAllowed, severityColor: _severityColor(severity)),
+        _SpeedScale(
+            v: v,
+            vAllowed: vAllowed,
+            severityColor: _severityColor(severity),
+            okColor: _okColor,
+            errColor: _errColor),
         const SizedBox(height: 2),
         ..._velocityLimitLines(r, vAllowed),
       ] else
@@ -560,14 +565,22 @@ class _SpeedScale extends StatelessWidget {
   final double vAllowed;
   final Color severityColor;
 
+  /// Зоны шкалы: зелёная [okColor] (до v_доп) и красная [errColor] (выше).
+  /// Раньше тут были жёсткие светлые 2E7D32/C62828 мимо _isDark — в тёмной
+  /// теме шкала рисовалась тёмным по тёмному (#135).
+  final Color okColor;
+  final Color errColor;
+
   const _SpeedScale(
-      {required this.v, required this.vAllowed, required this.severityColor});
+      {required this.v,
+      required this.vAllowed,
+      required this.severityColor,
+      required this.okColor,
+      required this.errColor});
 
   @override
   Widget build(BuildContext context) {
     final maxV = speedScaleMax(v, vAllowed);
-    const green = Color(0xFF2E7D32);
-    const red = Color(0xFFC62828);
     return LayoutBuilder(builder: (context, constraints) {
       final w = constraints.maxWidth;
       final greenW = w * (vAllowed / maxV);
@@ -582,7 +595,7 @@ class _SpeedScale extends StatelessWidget {
             width: greenW,
             child: Container(
               decoration: BoxDecoration(
-                color: green.withValues(alpha: 0.3),
+                color: okColor.withValues(alpha: 0.3),
                 borderRadius: const BorderRadius.horizontal(
                     left: Radius.circular(4)),
               ),
@@ -595,7 +608,7 @@ class _SpeedScale extends StatelessWidget {
             width: w - greenW,
             child: Container(
               decoration: BoxDecoration(
-                color: red.withValues(alpha: 0.3),
+                color: errColor.withValues(alpha: 0.3),
                 borderRadius: const BorderRadius.horizontal(
                     right: Radius.circular(4)),
               ),

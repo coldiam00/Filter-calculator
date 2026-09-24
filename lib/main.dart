@@ -32,15 +32,21 @@ class FilterCalculatorApp extends StatelessWidget {
   const FilterCalculatorApp({super.key});
 
   @override
-  Widget build(BuildContext context) {
-    return MaterialApp(
+  Widget build(BuildContext context) => buildFilterCalculatorApp();
+}
+
+/// MaterialApp приложения (#135): вынесен в top-level функцию, чтобы тест
+/// проверял НАСТОЯЩИЙ MaterialApp (darkTheme/themeMode) приложения, а не
+/// тему, подставленную в харнесс руками (так дефект дожил до сегодня — в
+/// #133 тест прошёл на конфигурации, которой у пользователя не бывает).
+MaterialApp buildFilterCalculatorApp() => MaterialApp(
       title: 'Калькулятор фильтров',
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(Brightness.light),
+      darkTheme: buildAppTheme(Brightness.dark),
+      themeMode: ThemeMode.system,
       home: const HomeScreen(),
     );
-  }
-}
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});

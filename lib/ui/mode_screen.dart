@@ -16,6 +16,7 @@ import '../data/product_card.dart';
 import '../data/size_photo_store.dart';
 import '../engine/calculator.dart';
 import '../share/report.dart';
+import '../theme.dart';
 import 'cartridge_diagram.dart';
 import 'fields.dart';
 import 'results_view.dart';
@@ -1502,7 +1503,9 @@ class _ModeScreenState extends State<ModeScreen>
               ].join(' · '),
               style: TextStyle(
                   fontSize: 12,
-                  color: _materialModified ? Colors.amber : Colors.blueGrey),
+                  color: _materialModified
+                      ? statusWarnColor(context)
+                      : statusSecondaryColor(context)),
             ),
           ),
         // Вертикальный отступ (#131): без него селектор и поле толщины
@@ -1564,11 +1567,12 @@ class _ModeScreenState extends State<ModeScreen>
                 },
         ),
         if (!pulse)
-          const Padding(
-            padding: EdgeInsets.only(top: 4),
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
             child: Text(
               'В статическом режиме норма по пыли не применяется',
-              style: TextStyle(fontSize: 12, color: Colors.blueGrey),
+              style: TextStyle(
+                  fontSize: 12, color: statusSecondaryColor(context)),
             ),
           ),
         const SizedBox(height: 10),
@@ -1591,14 +1595,15 @@ class _ModeScreenState extends State<ModeScreen>
 
   /// Плашка вместо результатов, когда обязательные поля не заполнены.
   Widget _missingCard() {
+    // #135: подложка и иконка — статусные цвета темы (в тёмной — приглушённые).
     return Card(
-      color: Colors.amber.withValues(alpha: 0.08),
-      child: const Padding(
-        padding: EdgeInsets.all(16),
+      color: statusWarnColor(context).withValues(alpha: 0.08),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
         child: Row(children: [
-          Icon(Icons.warning_amber, color: Colors.amber),
-          SizedBox(width: 8),
-          Expanded(child: Text('Заполните обязательные поля')),
+          Icon(Icons.warning_amber, color: statusWarnColor(context)),
+          const SizedBox(width: 8),
+          const Expanded(child: Text('Заполните обязательные поля')),
         ]),
       ),
     );
