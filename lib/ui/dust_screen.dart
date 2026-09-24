@@ -9,6 +9,7 @@ import '../data/catalog_store.dart';
 import '../data/dust.dart';
 import '../data/dust_excel.dart';
 import '../data/material.dart' as mat;
+import '../theme.dart';
 import 'materials_screen.dart' show ProvenanceChip;
 
 /// Экран справочника пыли: список, поиск, фильтр по характеру, сортировка,
@@ -392,15 +393,15 @@ class _DustScreenState extends State<DustScreen> {
                                 const TextStyle(fontWeight: FontWeight.w600)),
                         const SizedBox(width: 6),
                         if (catalog.isModified(d.name))
-                          const Tooltip(
+                          Tooltip(
                               message: 'Изменён относительно заводского',
                               child: Icon(Icons.edit_note,
-                                  color: Colors.blueGrey)),
+                                  color: statusSecondaryColor(context))),
                         if (d.provenance.tag == mat.Provenance.provisional)
-                          const Tooltip(
+                          Tooltip(
                               message: 'Предварительное значение',
                               child: Icon(Icons.warning_amber,
-                                  color: Colors.amber)),
+                                  color: statusWarnColor(context))),
                       ]),
                       onTap: () => Navigator.of(context).push(
                           MaterialPageRoute<void>(
@@ -432,16 +433,16 @@ class DustDetailScreen extends StatelessWidget {
       appBar: AppBar(title: Text(d.name)),
       body: ListView(padding: const EdgeInsets.all(16), children: [
         if (catalog.isExample(d.name))
-          const Padding(
-            padding: EdgeInsets.only(bottom: 8),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
             child: Text('Пример — только для чтения',
-                style: TextStyle(color: Colors.blueGrey)),
+                style: TextStyle(color: statusSecondaryColor(context))),
           ),
         if (catalog.isModified(d.name))
-          const Padding(
-            padding: EdgeInsets.only(bottom: 8),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
             child: Text('Изменён относительно заводского',
-                style: TextStyle(color: Colors.blueGrey)),
+                style: TextStyle(color: statusSecondaryColor(context))),
           ),
         _row('Характер пыли', d.character),
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -488,12 +489,12 @@ class DustDetailScreen extends StatelessWidget {
               },
             ),
           OutlinedButton.icon(
-            icon: const Icon(Icons.delete_outline, color: Colors.red),
+            icon: Icon(Icons.delete_outline, color: statusErrorColor(context)),
             label: Text(
                 catalog.isExample(d.name)
                     ? 'Удалить'
                     : (catalog.isBuiltin(d.name) ? 'Скрыть' : 'Удалить'),
-                style: const TextStyle(color: Colors.red)),
+                style: TextStyle(color: statusErrorColor(context))),
             onPressed: () async {
               final isExample = catalog.isExample(d.name);
               final builtin = catalog.isBuiltin(d.name);
@@ -619,7 +620,7 @@ class _DustEditScreenState extends State<DustEditScreen> {
         for (final e in _errors)
           Padding(
             padding: const EdgeInsets.only(bottom: 4),
-            child: Text(e, style: const TextStyle(color: Colors.red)),
+            child: Text(e, style: TextStyle(color: statusErrorColor(context))),
           ),
         _field(_name, 'Процесс / пыль (ключ, уникально)'),
         _field(_character, 'Характер пыли'),

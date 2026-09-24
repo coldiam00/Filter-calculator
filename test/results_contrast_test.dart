@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:filter_calculator/engine/calculator.dart';
+import 'package:filter_calculator/theme.dart';
 import 'package:filter_calculator/ui/results_view.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -41,8 +42,8 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(MaterialApp(
-      theme: ThemeData(brightness: Brightness.light),
-      darkTheme: ThemeData(brightness: Brightness.dark),
+      theme: buildAppTheme(Brightness.light),
+      darkTheme: buildAppTheme(Brightness.dark),
       themeMode: dark ? ThemeMode.dark : ThemeMode.light,
       home: Scaffold(
         body: SingleChildScrollView(
