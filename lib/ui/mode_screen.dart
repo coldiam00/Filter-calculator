@@ -115,6 +115,8 @@ class _ModeScreenState extends State<ModeScreen>
   WorkMode _workMode = WorkMode.pulse;
   String? _dustTypeName;
   String? _materialName;
+  MaterialSnapshot? _materialSnapshot;
+  bool _materialIsDemo = false;
   bool _aggressive = false;
 
   /// Толщина, последний раз подставленная из материала (выбор или
@@ -154,8 +156,8 @@ class _ModeScreenState extends State<ModeScreen>
     _selectedCardName = widget.initialCardName;
     // Водящее поле открытой карточки (#63): восстанавливается из entry.
     if (widget.initialCardName != null) {
-      _drivingKey = switch (
-          widget.cards?.find(widget.initialCardName!)?.entryEnum) {
+      _drivingKey =
+          switch (widget.cards?.find(widget.initialCardName!)?.entryEnum) {
         CardEntry.area => 'targetArea',
         CardEntry.count => 'pleatCount',
         CardEntry.density => 'pleatDensity',
@@ -198,7 +200,19 @@ class _ModeScreenState extends State<ModeScreen>
     _materialName = widget.bus.get('material') as String?;
     _aggressive = widget.bus.get('aggressive') as bool? ?? false;
     final m = _selectedMaterial;
+    _setMaterialSnapshot(m?.snapshot());
     if (m != null) _materialTApplied = m.t;
+
+    final card = _selectedCard;
+    if (card != null) {
+      _materialName = card.material.name;
+      _setMaterialSnapshot(card.material);
+      _materialTApplied = card.material.t;
+      _workMode = card.workMode;
+      _dustTypeName = card.dustType == 'Ручной ввод' ? null : card.dustType;
+      _aggressive = card.aggressive;
+      _constructionCOverride = card.constructionC;
+    }
 
     widget.bus.addListener(_onBusChanged);
     widget.cards?.addListener(_onCatalogChanged);
@@ -223,6 +237,11 @@ class _ModeScreenState extends State<ModeScreen>
   }
 
   void _onCatalogChanged() {
+    // Открытая карточка владеет снимком, даже если её удалили из базы.
+    if (_selectedCardName != null) {
+      setState(() {});
+      return;
+    }
     // Правка материала в справочнике обновляет подстановку толщины,
     // если пользователь её не правил вручную.
     final m = _selectedMaterial;
@@ -238,8 +257,7 @@ class _ModeScreenState extends State<ModeScreen>
 
   void _onFocusChanged() => setState(() {});
 
-  bool get _anyFieldFocused =>
-      _focusNodes.values.any((n) => n.hasFocus);
+  bool get _anyFieldFocused => _focusNodes.values.any((n) => n.hasFocus);
 
   /// Тап по размеру на схеме → скролл к полю и фокус (#30).
   void _focusField(String key) {
@@ -248,8 +266,7 @@ class _ModeScreenState extends State<ModeScreen>
     final ctx = node.context;
     if (ctx != null) {
       Scrollable.ensureVisible(ctx,
-          duration: const Duration(milliseconds: 250),
-          alignment: 0.3);
+          duration: const Duration(milliseconds: 250), alignment: 0.3);
     }
     node.requestFocus();
   }
@@ -324,6 +341,7 @@ class _ModeScreenState extends State<ModeScreen>
       if (mat != null && mat != _materialName) {
         _materialName = mat;
         final m = _selectedMaterial;
+        _setMaterialSnapshot(m?.snapshot());
         if (m != null) {
           _materialTApplied = m.t;
           final c = _controllers['thickness'];
@@ -352,22 +370,21 @@ class _ModeScreenState extends State<ModeScreen>
     return widget.materials?.find(name);
   }
 
-  /// Материал расчёта — заводской пример (демонстрационные данные, #116).
-  /// Признак вычисляется здесь, где справочник доступен, и передаётся в
-  /// ReportBuilder отдельным полем: сам отчёт справочника не видит, а
-  /// формат MaterialSnapshot (карточки, .fcards) менять нельзя. Запасной
-  /// kFactoryM704Snapshot в _cardFromValues — тоже заводской пример
-  /// («М704»), поэтому при шаринге карточки с ним признак истинен.
-  bool get _materialIsDemo {
-    final name = _materialName;
-    if (name == null) return false;
-    return widget.materials?.isExample(name) ?? false;
+  /// Происхождение фиксируется вместе со снимком, а не по живому имени.
+  /// Без нового поля формата можно распознать точный заводской М704
+  /// и точное совпадение с доступным примером. Одного имени недостаточно.
+  void _setMaterialSnapshot(MaterialSnapshot? snapshot) {
+    _materialSnapshot = snapshot;
+    _materialIsDemo = snapshot != null &&
+        (snapshot == kFactoryM704Snapshot ||
+            (widget.materials?.isExample(snapshot.name) == true &&
+                widget.materials?.find(snapshot.name)?.snapshot() == snapshot));
   }
 
   /// Маркер «(изменён)»: толщина расходится с карточкой материала.
   bool get _materialModified {
-    final m = _selectedMaterial;
-    return m != null && _values['thickness'] != m.t;
+    return _materialTApplied != null &&
+        _values['thickness'] != _materialTApplied;
   }
 
   /// Ключи обязательных полей без значения + ошибка диапазона ΔP₀.
@@ -397,7 +414,7 @@ class _ModeScreenState extends State<ModeScreen>
         driving: driving,
         constructionC: _constructionCOverride,
         velocityCeiling: widget.velocityCeiling?.call(),
-        material: _selectedMaterial?.snapshot(),
+        material: _materialSnapshot,
         workMode: _workMode,
         // Норма по пыли — только в импульсном режиме; в статическом null.
         dustNorm: effectiveDustNorm(
@@ -435,8 +452,7 @@ class _ModeScreenState extends State<ModeScreen>
     }
     // Вывод N из пользовательского β/A: N₀ от движка + проверка
     // соседней ступени N₀+1 с допуском 1e-9 (правило B).
-    final direct =
-        FilterCalculator.calculate(_buildInputs(_values, drive));
+    final direct = FilterCalculator.calculate(_buildInputs(_values, drive));
     final userValue = _values[drive];
     if (userValue == null) return direct;
     final n = derivePleatCount(
@@ -461,8 +477,7 @@ class _ModeScreenState extends State<ModeScreen>
     if (r == null || r.errors.isNotEmpty) return;
     final drive = _drivingKey;
     final targets = <String, String>{
-      if (drive != 'beta' && r.betaFact != null)
-        'beta': _fmtTrio(r.betaFact!),
+      if (drive != 'beta' && r.betaFact != null) 'beta': _fmtTrio(r.betaFact!),
       if (drive != 'targetArea' && r.area != null)
         'targetArea': _fmtTrio(r.area!),
       if (drive != 'pleatCount' && r.pleatCount != null)
@@ -579,7 +594,7 @@ class _ModeScreenState extends State<ModeScreen>
       calcMode: _drivingMode,
       values: _values,
       result: result,
-      material: _selectedMaterial?.snapshot(),
+      material: _materialSnapshot,
       demoMaterial: _materialIsDemo,
       dustTypeName: _dustTypeName,
       workMode: _workMode,
@@ -690,11 +705,8 @@ class _ModeScreenState extends State<ModeScreen>
       _aggressive = c.aggressive;
       _constructionCOverride = c.constructionC;
       _materialName = c.material.name;
-      final m = _selectedMaterial;
-      if (m != null) {
-        _materialTApplied = m.t;
-        _controllers['thickness']?.text = _toText(m.t);
-      }
+      _setMaterialSnapshot(c.material);
+      _materialTApplied = c.material.t;
     } finally {
       _applyingFromBus = false;
     }
@@ -731,7 +743,7 @@ class _ModeScreenState extends State<ModeScreen>
         _ => 'beta',
       },
       values: _values,
-      material: _selectedMaterial?.snapshot() ?? kFactoryM704Snapshot,
+      material: _materialSnapshot ?? kFactoryM704Snapshot,
       dustType: _dustTypeName ?? 'Ручной ввод',
       workMode: _workMode,
       dpAllowed: _values['dpAllowed'] ?? kDefaultDpAllowed,
@@ -773,8 +785,7 @@ class _ModeScreenState extends State<ModeScreen>
           '${DateTime.now().millisecondsSinceEpoch}'
           '.$kExchangeFileExtension');
       await file.writeAsBytes(bytes);
-      await Share.shareXFiles([XFile(file.path)],
-          text: 'Карточка «${c.name}»');
+      await Share.shareXFiles([XFile(file.path)], text: 'Карточка «${c.name}»');
     } catch (e) {
       if (mounted) _showCardError('Ошибка экспорта: $e');
     }
@@ -835,9 +846,9 @@ class _ModeScreenState extends State<ModeScreen>
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Записать текущие данные в «${c.name}»?'),
-        content: const Text(
-            'Сохранённые размеры и условия карточки будут заменены. '
-            'Фото и комментарий сохранятся.'),
+        content:
+            const Text('Сохранённые размеры и условия карточки будут заменены. '
+                'Фото и комментарий сохранятся.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -929,8 +940,7 @@ class _ModeScreenState extends State<ModeScreen>
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Начать новый расчёт?'),
-        content: Text(
-            'Все параметры будут сброшены к значениям по умолчанию.'
+        content: Text('Все параметры будут сброшены к значениям по умолчанию.'
             '${hasDraft ? ' Несохранённые фото будут удалены.' : ''}'),
         actions: [
           TextButton(
@@ -955,6 +965,7 @@ class _ModeScreenState extends State<ModeScreen>
       _workMode = WorkMode.pulse;
       _dustTypeName = null;
       _materialName = null;
+      _setMaterialSnapshot(null);
       _materialTApplied = null;
       _aggressive = false;
       _constructionCOverride = null;
@@ -976,11 +987,26 @@ class _ModeScreenState extends State<ModeScreen>
   // --- Секции (#28) ---
 
   static const _geometryKeys = {
-    'height', 'dOut', 'dIn', 'dOutTop', 'dOutBottom', 'dInBottom', 'capsHeight',
-    'aOut', 'bOut', 'aIn', 'bIn', 'pOutMeasured',
+    'height',
+    'dOut',
+    'dIn',
+    'dOutTop',
+    'dOutBottom',
+    'dInBottom',
+    'capsHeight',
+    'aOut',
+    'bOut',
+    'aIn',
+    'bIn',
+    'pOutMeasured',
   };
   static const _pleatKeys = {
-    'beta', 'targetArea', 'pleatCount', 'pleatDensity', 'gap', 'kEff',
+    'beta',
+    'targetArea',
+    'pleatCount',
+    'pleatDensity',
+    'gap',
+    'kEff',
   };
 
   /// Порядок числовых полей на экране (для TextInputAction next/done).
@@ -995,11 +1021,11 @@ class _ModeScreenState extends State<ModeScreen>
         'gasTemperature',
       ];
 
-  TextInputAction _actionFor(String key) =>
-      key == _visibleFieldOrder.lastWhere((k) => _controllers.containsKey(k),
-          orElse: () => key)
-          ? TextInputAction.done
-          : TextInputAction.next;
+  TextInputAction _actionFor(String key) => key ==
+          _visibleFieldOrder.lastWhere((k) => _controllers.containsKey(k),
+              orElse: () => key)
+      ? TextInputAction.done
+      : TextInputAction.next;
 
   String _fmt(String key) {
     final v = _values[key];
@@ -1022,7 +1048,9 @@ class _ModeScreenState extends State<ModeScreen>
     }
     // У овала диаметра нет (densityRefDiameter null) — опора наружный
     // контур целиком.
-    return widget.mode.shape == FilterShape.oval ? ' (на наружном контуре)' : '';
+    return widget.mode.shape == FilterShape.oval
+        ? ' (на наружном контуре)'
+        : '';
   }
 
   Widget _field(FieldDef f) {
@@ -1066,8 +1094,7 @@ class _ModeScreenState extends State<ModeScreen>
   // --- Фото изделия (#61 → #80) ---
 
   /// Все фото рабочего набора: фото открытой карточки + черновик.
-  List<String> get _allPhotos =>
-      [...?_selectedCard?.photos, ..._draftPhotos];
+  List<String> get _allPhotos => [...?_selectedCard?.photos, ..._draftPhotos];
 
   /// Горизонтальная лента миниатюр + плитка «добавить» в конце.
   Widget _photoStrip() {
@@ -1093,8 +1120,8 @@ class _ModeScreenState extends State<ModeScreen>
                 width: 72,
                 height: 72,
                 decoration: BoxDecoration(
-                  border: Border.all(
-                      color: Theme.of(context).colorScheme.outline),
+                  border:
+                      Border.all(color: Theme.of(context).colorScheme.outline),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Icon(Icons.add_a_photo_outlined,
@@ -1122,8 +1149,7 @@ class _ModeScreenState extends State<ModeScreen>
                             padding: const EdgeInsets.only(top: 6),
                             child: Text(
                               '$_photoAddDone из $_photoAddTotal',
-                              style:
-                                  Theme.of(context).textTheme.labelSmall,
+                              style: Theme.of(context).textTheme.labelSmall,
                             ),
                           ),
                       ],
@@ -1156,8 +1182,7 @@ class _ModeScreenState extends State<ModeScreen>
                 child: const Icon(Icons.broken_image_outlined),
               );
             }
-            return Image.file(f,
-                width: 72, height: 72, fit: BoxFit.cover);
+            return Image.file(f, width: 72, height: 72, fit: BoxFit.cover);
           },
         ),
       ),
@@ -1217,8 +1242,8 @@ class _ModeScreenState extends State<ModeScreen>
           });
         } catch (e) {
           if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('Фото не сохранено: $e')));
+            ScaffoldMessenger.of(context)
+                .showSnackBar(SnackBar(content: Text('Фото не сохранено: $e')));
           }
         }
         return;
@@ -1274,8 +1299,7 @@ class _ModeScreenState extends State<ModeScreen>
     if (!mounted) return;
     final deleted = await Navigator.of(context).push<int>(
       MaterialPageRoute(
-        builder: (_) =>
-            SizePhotoViewer(files: files, initialIndex: index),
+        builder: (_) => SizePhotoViewer(files: files, initialIndex: index),
       ),
     );
     if (deleted == null) return; // просмотр без удаления
@@ -1331,8 +1355,7 @@ class _ModeScreenState extends State<ModeScreen>
           ),
           IconButton(
             tooltip: 'Обновить из текущих данных',
-            onPressed:
-                selected == null ? null : _updateSelectedCardFromFields,
+            onPressed: selected == null ? null : _updateSelectedCardFromFields,
             icon: const Icon(Icons.sync),
           ),
           // Экспорт одной карточки файлом (#106 ч.2).
@@ -1349,9 +1372,7 @@ class _ModeScreenState extends State<ModeScreen>
         ]),
         // Лента фото изделия (#61 → #80): фото карточки + черновик.
         if (widget.sizePhotos != null &&
-            (selected != null ||
-                _draftPhotos.isNotEmpty ||
-                _addingPhoto))
+            (selected != null || _draftPhotos.isNotEmpty || _addingPhoto))
           _photoStrip(),
       ],
     );
@@ -1364,8 +1385,7 @@ class _ModeScreenState extends State<ModeScreen>
         '${_fmt('height')} × ⌀${_fmt('dOut')}/${_fmt('dIn')}',
       FilterShape.cone =>
         '${_fmt('height')} × ⌀${_fmt('dOutTop')}/${_fmt('dOutBottom')}',
-      FilterShape.oval =>
-        '${_fmt('height')} × ${_fmt('aOut')}×${_fmt('bOut')}',
+      FilterShape.oval => '${_fmt('height')} × ${_fmt('aOut')}×${_fmt('bOut')}',
     };
     return _section(
       key: 'geometry',
@@ -1481,12 +1501,14 @@ class _ModeScreenState extends State<ModeScreen>
             setState(() {
               _materialName = name;
               final sel = _selectedMaterial;
+              _setMaterialSnapshot(sel?.snapshot());
               if (sel != null) {
                 _materialTApplied = sel.t;
                 _controllers['thickness']?.text = _toText(sel.t);
               }
             });
             widget.bus.update('material', name, this);
+            _recalc();
           },
         ),
         if (m != null)
@@ -1523,8 +1545,7 @@ class _ModeScreenState extends State<ModeScreen>
     final summary = '${pulse ? 'Импульсная' : 'Статический'} · '
         '${_dustTypeName ?? 'пыль не выбрана'} · '
         'Q=${_fmt('flow')} · ΔP₀=${_fmt('dpAllowed')}';
-    final flowField =
-        widget.mode.fields.where((f) => f.key == 'flow').first;
+    final flowField = widget.mode.fields.where((f) => f.key == 'flow').first;
     return _section(
       key: 'conditions',
       title: 'Условия эксплуатации',
@@ -1571,8 +1592,8 @@ class _ModeScreenState extends State<ModeScreen>
             padding: const EdgeInsets.only(top: 4),
             child: Text(
               'В статическом режиме норма по пыли не применяется',
-              style: TextStyle(
-                  fontSize: 12, color: statusSecondaryColor(context)),
+              style:
+                  TextStyle(fontSize: 12, color: statusSecondaryColor(context)),
             ),
           ),
         const SizedBox(height: 10),
@@ -1746,8 +1767,8 @@ class _SaveCardDialogState extends State<_SaveCardDialog> {
       setState(() => _nameError = 'Укажите название');
       return; // без имени карточка не сохраняется
     }
-    Navigator.pop(context,
-        (name: name, comment: _commentController.text.trim()));
+    Navigator.pop(
+        context, (name: name, comment: _commentController.text.trim()));
   }
 
   @override
@@ -1796,8 +1817,7 @@ class _SizeNameDialog extends StatefulWidget {
     this.title = 'Сохранить размеры как типоразмер',
     this.initialValue,
     this.confirmLabel = 'Сохранить',
-    this.helperText =
-        'Сохранятся высота, крышки и диаметры текущего расчёта',
+    this.helperText = 'Сохранятся высота, крышки и диаметры текущего расчёта',
   });
 
   final String title;
@@ -1925,8 +1945,7 @@ class _InputFieldState extends State<_InputField>
                   : highlightColor.withValues(alpha: 1 - t),
               suffixIconConstraints:
                   const BoxConstraints(minWidth: 0, minHeight: 0),
-              suffixIcon:
-                  Row(mainAxisSize: MainAxisSize.min, children: [
+              suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
                 if (widget.controller.text.isNotEmpty)
                   IconButton(
                     icon: const Icon(Icons.clear, size: 18),
@@ -1944,16 +1963,13 @@ class _InputFieldState extends State<_InputField>
                       showDragHandle: true,
                       builder: (ctx) => SafeArea(
                         child: Padding(
-                          padding:
-                              const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(widget.field.label,
-                                  style: Theme.of(ctx)
-                                      .textTheme
-                                      .titleMedium),
+                                  style: Theme.of(ctx).textTheme.titleMedium),
                               const SizedBox(height: 8),
                               Text(widget.field.hint),
                             ],
