@@ -239,20 +239,29 @@ class _ModeScreenState extends State<ModeScreen>
   void _onCatalogChanged() {
     // Открытая карточка владеет снимком, даже если её удалили из базы.
     if (_selectedCardName != null) {
-      setState(() {});
+      // Норма пыли не входит в снимок и остаётся живой.
+      _recalc();
       return;
     }
     // Правка материала в справочнике обновляет подстановку толщины,
     // если пользователь её не правил вручную.
     final m = _selectedMaterial;
+    _setMaterialSnapshot(m?.snapshot());
     if (m != null &&
         _materialTApplied != null &&
         _values['thickness'] == _materialTApplied &&
         m.t != _materialTApplied) {
-      _controllers['thickness']?.text = _toText(m.t);
+      // Каждый обычный экран получит уведомление справочника сам.
+      // Автоподстановку нельзя отправлять в шину: там открыты карточки.
+      _applyingFromBus = true;
+      try {
+        _controllers['thickness']?.text = _toText(m.t);
+      } finally {
+        _applyingFromBus = false;
+      }
     }
     if (m != null) _materialTApplied = m.t;
-    setState(() {});
+    _recalc();
   }
 
   void _onFocusChanged() => setState(() {});
@@ -1439,7 +1448,7 @@ class _ModeScreenState extends State<ModeScreen>
   }
 
   Widget _materialSection() {
-    final m = _selectedMaterial;
+    final m = _materialSnapshot;
     final summary = m == null
         ? 'не выбран'
         : _materialModified
@@ -1453,7 +1462,8 @@ class _ModeScreenState extends State<ModeScreen>
       summary: summary,
       children: [
         DropdownButtonFormField<String>(
-          initialValue: m?.name,
+          key: ValueKey(_selectedMaterial?.name),
+          initialValue: _selectedMaterial?.name,
           // #56: без isExpanded пункт не ужимается по ширине поля —
           // длинное имя даёт overflow в закрытом виде (как в
           // materials_screen.dart и dust_screen.dart).
@@ -1516,7 +1526,9 @@ class _ModeScreenState extends State<ModeScreen>
             padding: const EdgeInsets.symmetric(vertical: 6),
             child: Text(
               [
-                if (m.hasGroup) m.group.trim(),
+                if (_selectedMaterial?.snapshot() == m &&
+                    _selectedMaterial!.hasGroup)
+                  _selectedMaterial!.group.trim(),
                 'P = ${_toText(m.perm)} л/(м²·с)',
                 if (m.tMax != null) 't до ${_toText(m.tMax!)} °C',
                 if (m.chemResistant != null)
@@ -1537,6 +1549,42 @@ class _ModeScreenState extends State<ModeScreen>
         const SizedBox(height: 10),
         _field(thicknessField),
       ],
+    );
+  }
+
+  Widget _materialNotice() {
+    final catalog = _selectedMaterial;
+    if (_selectedCardName == null ||
+        _materialSnapshot == null ||
+        catalog?.snapshot() == _materialSnapshot) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            catalog == null
+                ? 'Материала нет в справочнике, расчёт по данным карточки.'
+                : 'Данные материала отличаются от справочника. Расчёт по данным карточки.',
+            style: TextStyle(color: statusWarnColor(context)),
+          ),
+          if (catalog != null)
+            TextButton(
+              onPressed: () {
+                final manualThickness = _materialModified;
+                _setMaterialSnapshot(catalog.snapshot());
+                _materialTApplied = catalog.t;
+                if (!manualThickness) {
+                  _controllers['thickness']?.text = _toText(catalog.t);
+                }
+                _recalc();
+              },
+              child: const Text('Обновить из справочника'),
+            ),
+        ],
+      ),
     );
   }
 
@@ -1570,6 +1618,7 @@ class _ModeScreenState extends State<ModeScreen>
         ),
         const SizedBox(height: 10),
         DropdownButtonFormField<String>(
+          key: ValueKey(widget.dust?.find(_dustTypeName ?? '')?.name),
           initialValue: widget.dust?.find(_dustTypeName ?? '')?.name,
           decoration: const InputDecoration(labelText: 'Тип пыли'),
           hint: const Text('Выбрать из справочника'),
@@ -1671,8 +1720,21 @@ class _ModeScreenState extends State<ModeScreen>
             if (widget.cards != null) _cardSection(),
             _geometrySection(),
             _pleatSection(),
-            if (widget.materials != null) _materialSection(),
+            if (widget.materials != null || _materialSnapshot != null)
+              _materialSection(),
+            _materialNotice(),
             _conditionsSection(),
+            if (_dustTypeName != null &&
+                _dustTypeName != 'Ручной ввод' &&
+                widget.dust?.find(_dustTypeName!) == null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: Text(
+                  'Типа пыли «$_dustTypeName» нет в справочнике. '
+                  '${_workMode == WorkMode.pulse ? 'Используется запасная норма $kDustNormFallback м/мин.' : 'В статическом режиме норма по пыли не применяется.'}',
+                  style: TextStyle(color: statusWarnColor(context)),
+                ),
+              ),
             const SizedBox(height: 12),
             Card(
               child: Padding(

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:filter_calculator/data/catalog_store.dart';
+import 'package:filter_calculator/data/dust.dart';
 import 'package:filter_calculator/data/material.dart';
 import 'package:filter_calculator/data/param_bus.dart';
 import 'package:filter_calculator/data/product_card.dart';
@@ -17,6 +18,7 @@ void main() {
   late Directory dir;
   late CatalogStore<ProductCard> cards;
   late CatalogStore<FilterMaterial> materials;
+  late CatalogStore<DustType> dust;
   String? sharedText;
 
   setUp(() async {
@@ -47,6 +49,15 @@ void main() {
       factoryItemsKey: 'items',
     );
     await cards.load();
+    dust = CatalogStore<DustType>(
+      factoryLoader: () async => '{"version":1,"items":[]}',
+      workingFileLoader: () async => File('${dir.path}/dust.json'),
+      fromJson: DustType.fromJson,
+      toJson: (d) => d.toJson(),
+      nameOf: (d) => d.name,
+      factoryItemsKey: 'items',
+    );
+    await dust.load();
     await materials.load();
     await materials.add(FilterMaterial(
       name: 'Полотно',
@@ -89,7 +100,8 @@ void main() {
         },
       );
 
-  Future<GlobalKey<CalcScreenState>> pumpCalc(WidgetTester tester) async {
+  Future<GlobalKey<CalcScreenState>> pumpCalc(WidgetTester tester,
+      {ParamBus? bus}) async {
     tester.view.physicalSize = const Size(1000, 5000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -99,9 +111,10 @@ void main() {
             body: CalcScreen(
       key: key,
       modes: kModes,
-      bus: ParamBus()..update('material', 'Полотно', Object()),
+      bus: bus ?? (ParamBus()..update('material', 'Полотно', Object())),
       cards: cards,
       materials: materials,
+      dust: dust,
       velocityCeiling: () => 1.2,
     ))));
     await tester.pumpAndSettle();
@@ -272,5 +285,146 @@ void main() {
     final text = await report(tester);
     expect(text, contains('Толщина материала (t): 0.90 мм'));
     expect(text, isNot(contains('Расчёт выполнен на демонстрационных данных')));
+  });
+
+  testWidgets('расхождение видно; явное обновление сохраняет ручную толщину',
+      (tester) async {
+    final c = card(thickness: 0.9);
+    await tester.runAsync(() => cards.add(c));
+    final key = await pumpCalc(tester);
+    key.currentState!.openFromCard(0, cardValuesForOpen(c), c.name);
+    await tester.pumpAndSettle();
+    final before = result(tester);
+    await tester.runAsync(() => materials.update(
+        'Полотно',
+        FilterMaterial(
+            name: 'Полотно',
+            group: '',
+            density: 360,
+            t: 0.8,
+            perm: 107.5,
+            tMax: 150,
+            chemResistant: true,
+            hMax: 20)));
+    await tester.pumpAndSettle();
+    expect(
+        find.text(
+            'Данные материала отличаются от справочника. Расчёт по данным карточки.'),
+        findsOneWidget);
+    expect(result(tester).mediaMass, before.mediaMass);
+    await expand(tester, 'Материал');
+    expect(find.textContaining('P = 215'), findsOneWidget);
+    await tester.tap(find.text('Обновить из справочника'));
+    await tester.pumpAndSettle();
+    expect(find.text('Обновить из справочника'), findsNothing);
+    expect(find.textContaining('P = 107.5'), findsOneWidget);
+    expect(result(tester).mediaMass, closeTo(before.mediaMass! * 2, 1e-9));
+    expect(result(tester).temperatureStatus, CheckStatus.ok);
+    expect(
+        tester
+            .widget<TextField>(
+                find.widgetWithText(TextField, 'Толщина материала (t)'))
+            .controller!
+            .text,
+        '0.9');
+    expect(find.textContaining('толщина изменена вручную'), findsOneWidget);
+    expect(await report(tester), contains('P 108'));
+  });
+
+  testWidgets('удаление материала после открытия показывает отсутствие',
+      (tester) async {
+    final c = card();
+    await tester.runAsync(() => cards.add(c));
+    final key = await pumpCalc(tester);
+    key.currentState!.openFromCard(0, cardValuesForOpen(c), c.name);
+    await tester.pumpAndSettle();
+    await expand(tester, 'Материал');
+    final text = await report(tester);
+    await tester.runAsync(() => materials.remove('Полотно'));
+    await tester.pumpAndSettle();
+    expect(find.text('Материала нет в справочнике, расчёт по данным карточки.'),
+        findsOneWidget);
+    expect(find.text('Обновить из справочника'), findsNothing);
+    expect(find.textContaining('P = 215'), findsOneWidget);
+    expect(await report(tester), text);
+  });
+
+  testWidgets('обычный расчёт подхватывает справочник и бережёт ручную толщину',
+      (tester) async {
+    await pumpCalc(tester);
+    await expand(tester, 'Материал');
+    await tester
+        .tap(find.widgetWithText(DropdownButtonFormField<String>, 'Материал'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Полотно').last);
+    await tester.pumpAndSettle();
+    final before = result(tester);
+    final changed = materials.find('Полотно')!.copy()
+      ..density = 360
+      ..perm = 107.5
+      ..t = 0.8;
+    await tester.runAsync(() => materials.update('Полотно', changed));
+    await tester.pumpAndSettle();
+    expect(result(tester).mediaMass, closeTo(before.mediaMass! * 2, 1e-9));
+    final thickness = find.widgetWithText(TextField, 'Толщина материала (t)');
+    expect(tester.widget<TextField>(thickness).controller!.text, '0.8');
+    await tester.enterText(thickness, '0.9');
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => materials.update(
+        'Полотно',
+        changed.copy()
+          ..density = 180
+          ..t = 0.7));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(thickness).controller!.text, '0.9');
+    expect(result(tester).mediaMass, closeTo(before.mediaMass!, 1e-9));
+    expect(find.text('Обновить из справочника'), findsNothing);
+  });
+
+  testWidgets('обновление обычной формы не меняет карточку через шину',
+      (tester) async {
+    final c = card();
+    await tester.runAsync(() => cards.add(c));
+    final bus = ParamBus()
+      ..update('material', 'Полотно', Object())
+      ..update('thickness', 0.46, Object());
+    final key = await pumpCalc(tester, bus: bus);
+    key.currentState!.openFromCard(0, cardValuesForOpen(c), c.name);
+    await tester.pumpAndSettle();
+    final text = await report(tester);
+    await tester.runAsync(() => materials.update(
+        'Полотно', materials.find('Полотно')!.copy()..t = 0.8));
+    await tester.pumpAndSettle();
+    expect(await report(tester), text);
+    await tester.tap(find.text('Обновить из справочника'));
+    await tester.pumpAndSettle();
+    await expand(tester, 'Материал');
+    expect(
+        tester
+            .widget<TextField>(
+                find.widgetWithText(TextField, 'Толщина материала (t)'))
+            .controller!
+            .text,
+        '0.8');
+    expect(find.textContaining('толщина изменена вручную'), findsNothing);
+  });
+
+  testWidgets('неизвестный тип пыли явно предупреждает о запасной норме',
+      (tester) async {
+    final c = card().copyWith(dustType: 'Особая пыль');
+    await tester.runAsync(() => cards.add(c));
+    final key = await pumpCalc(tester);
+    key.currentState!.openFromCard(0, cardValuesForOpen(c), c.name);
+    await tester.pumpAndSettle();
+    expect(
+        find.text(
+            'Типа пыли «Особая пыль» нет в справочнике. Используется запасная норма 1.2 м/мин.'),
+        findsOneWidget);
+    expect(result(tester).velocityAllowed, 1.2);
+    await tester.runAsync(() =>
+        dust.add(DustType(name: 'Особая пыль', character: '', vNorm: 0.6)));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Используется запасная норма'), findsNothing);
+    expect(result(tester).velocityAllowed, 0.6);
   });
 }
