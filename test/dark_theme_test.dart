@@ -1,9 +1,12 @@
 import 'dart:math' as math;
 
+import 'package:filter_calculator/engine/calculator.dart';
 import 'package:filter_calculator/main.dart';
 import 'package:filter_calculator/theme.dart';
+import 'package:filter_calculator/ui/results_view.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Тёмная тема (#135): проверки, которые доказывают, что приложение
 /// действительно переключается на тёмную тему и читается в ней.
@@ -88,5 +91,53 @@ void main() {
     expect(warn, Colors.amber);
     expect(err, Colors.red);
     expect(secondary, Colors.blueGrey);
+  });
+
+  testWidgets('тёмная тема: зоны шкалы скорости используют адаптивные цвета',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await tester.pumpWidget(MaterialApp(
+      theme: buildAppTheme(Brightness.dark),
+      home: const Scaffold(
+        body: ResultsView(
+          result: CalcResult(
+            filtrationSpeed: 1.5,
+            velocityAllowed: 1.0,
+            velocityStatus: CheckStatus.warning,
+          ),
+          isCone: false,
+          mode: CalcMode.byBeta,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    // Идём через настоящий ResultsView. Приватную _SpeedScale напрямую не
+    // создаём: находим её 18-пиксельный холст и читаем две зоны из дерева.
+    final scale = find.descendant(
+      of: find.byType(ResultsView),
+      matching: find.byWidgetPredicate(
+          (widget) => widget is SizedBox && widget.height == 18),
+    );
+    expect(scale, findsOneWidget);
+
+    final zoneColors = tester
+        .widgetList<Container>(find.descendant(
+          of: scale,
+          matching: find.byType(Container),
+        ))
+        .map((container) => container.decoration)
+        .whereType<BoxDecoration>()
+        .map((decoration) => decoration.color)
+        .whereType<Color>()
+        .where((color) => color.a < 0.31)
+        .toList();
+    final context = tester.element(find.byType(ResultsView));
+    final expectedOk = statusOkColor(context).withValues(alpha: 0.3);
+    final expectedError = statusErrorColor(context).withValues(alpha: 0.3);
+
+    expect(zoneColors, containsAll(<Color>[expectedOk, expectedError]));
+    expect(zoneColors, hasLength(2),
+        reason: 'у шкалы ровно две полупрозрачные зоны: норма и перегруз');
   });
 }
