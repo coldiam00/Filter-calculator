@@ -156,8 +156,8 @@ class _ModeScreenState extends State<ModeScreen>
     _selectedCardName = widget.initialCardName;
     // Водящее поле открытой карточки (#63): восстанавливается из entry.
     if (widget.initialCardName != null) {
-      _drivingKey =
-          switch (widget.cards?.find(widget.initialCardName!)?.entryEnum) {
+      _drivingKey = switch (
+          widget.cards?.find(widget.initialCardName!)?.entryEnum) {
         CardEntry.area => 'targetArea',
         CardEntry.count => 'pleatCount',
         CardEntry.density => 'pleatDensity',
@@ -266,7 +266,8 @@ class _ModeScreenState extends State<ModeScreen>
 
   void _onFocusChanged() => setState(() {});
 
-  bool get _anyFieldFocused => _focusNodes.values.any((n) => n.hasFocus);
+  bool get _anyFieldFocused =>
+      _focusNodes.values.any((n) => n.hasFocus);
 
   /// Тап по размеру на схеме → скролл к полю и фокус (#30).
   void _focusField(String key) {
@@ -275,7 +276,8 @@ class _ModeScreenState extends State<ModeScreen>
     final ctx = node.context;
     if (ctx != null) {
       Scrollable.ensureVisible(ctx,
-          duration: const Duration(milliseconds: 250), alignment: 0.3);
+          duration: const Duration(milliseconds: 250),
+          alignment: 0.3);
     }
     node.requestFocus();
   }
@@ -380,14 +382,16 @@ class _ModeScreenState extends State<ModeScreen>
   }
 
   /// Происхождение фиксируется вместе со снимком, а не по живому имени.
-  /// Без нового поля формата можно распознать точный заводской М704
-  /// и точное совпадение с доступным примером. Одного имени недостаточно.
+  /// Справочник определяет пример при точном совпадении снимка; только
+  /// без записи в нём распознаём запасной заводской М704.
   void _setMaterialSnapshot(MaterialSnapshot? snapshot) {
     _materialSnapshot = snapshot;
+    final catalog = widget.materials?.find(snapshot?.name ?? '');
     _materialIsDemo = snapshot != null &&
-        (snapshot == kFactoryM704Snapshot ||
-            (widget.materials?.isExample(snapshot.name) == true &&
-                widget.materials?.find(snapshot.name)?.snapshot() == snapshot));
+        (catalog == null
+            ? snapshot == kFactoryM704Snapshot
+            : widget.materials?.isExample(snapshot.name) == true &&
+                catalog.snapshot() == snapshot);
   }
 
   /// Маркер «(изменён)»: толщина расходится с карточкой материала.
@@ -461,7 +465,8 @@ class _ModeScreenState extends State<ModeScreen>
     }
     // Вывод N из пользовательского β/A: N₀ от движка + проверка
     // соседней ступени N₀+1 с допуском 1e-9 (правило B).
-    final direct = FilterCalculator.calculate(_buildInputs(_values, drive));
+    final direct =
+        FilterCalculator.calculate(_buildInputs(_values, drive));
     final userValue = _values[drive];
     if (userValue == null) return direct;
     final n = derivePleatCount(
@@ -486,7 +491,8 @@ class _ModeScreenState extends State<ModeScreen>
     if (r == null || r.errors.isNotEmpty) return;
     final drive = _drivingKey;
     final targets = <String, String>{
-      if (drive != 'beta' && r.betaFact != null) 'beta': _fmtTrio(r.betaFact!),
+      if (drive != 'beta' && r.betaFact != null)
+        'beta': _fmtTrio(r.betaFact!),
       if (drive != 'targetArea' && r.area != null)
         'targetArea': _fmtTrio(r.area!),
       if (drive != 'pleatCount' && r.pleatCount != null)
@@ -794,7 +800,8 @@ class _ModeScreenState extends State<ModeScreen>
           '${DateTime.now().millisecondsSinceEpoch}'
           '.$kExchangeFileExtension');
       await file.writeAsBytes(bytes);
-      await Share.shareXFiles([XFile(file.path)], text: 'Карточка «${c.name}»');
+      await Share.shareXFiles([XFile(file.path)],
+          text: 'Карточка «${c.name}»');
     } catch (e) {
       if (mounted) _showCardError('Ошибка экспорта: $e');
     }
@@ -855,9 +862,9 @@ class _ModeScreenState extends State<ModeScreen>
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Записать текущие данные в «${c.name}»?'),
-        content:
-            const Text('Сохранённые размеры и условия карточки будут заменены. '
-                'Фото и комментарий сохранятся.'),
+        content: const Text(
+            'Сохранённые размеры и условия карточки будут заменены. '
+            'Фото и комментарий сохранятся.'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -949,7 +956,8 @@ class _ModeScreenState extends State<ModeScreen>
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Начать новый расчёт?'),
-        content: Text('Все параметры будут сброшены к значениям по умолчанию.'
+        content: Text(
+            'Все параметры будут сброшены к значениям по умолчанию.'
             '${hasDraft ? ' Несохранённые фото будут удалены.' : ''}'),
         actions: [
           TextButton(
@@ -996,26 +1004,11 @@ class _ModeScreenState extends State<ModeScreen>
   // --- Секции (#28) ---
 
   static const _geometryKeys = {
-    'height',
-    'dOut',
-    'dIn',
-    'dOutTop',
-    'dOutBottom',
-    'dInBottom',
-    'capsHeight',
-    'aOut',
-    'bOut',
-    'aIn',
-    'bIn',
-    'pOutMeasured',
+    'height', 'dOut', 'dIn', 'dOutTop', 'dOutBottom', 'dInBottom', 'capsHeight',
+    'aOut', 'bOut', 'aIn', 'bIn', 'pOutMeasured',
   };
   static const _pleatKeys = {
-    'beta',
-    'targetArea',
-    'pleatCount',
-    'pleatDensity',
-    'gap',
-    'kEff',
+    'beta', 'targetArea', 'pleatCount', 'pleatDensity', 'gap', 'kEff',
   };
 
   /// Порядок числовых полей на экране (для TextInputAction next/done).
@@ -1030,11 +1023,11 @@ class _ModeScreenState extends State<ModeScreen>
         'gasTemperature',
       ];
 
-  TextInputAction _actionFor(String key) => key ==
-          _visibleFieldOrder.lastWhere((k) => _controllers.containsKey(k),
-              orElse: () => key)
-      ? TextInputAction.done
-      : TextInputAction.next;
+  TextInputAction _actionFor(String key) =>
+      key == _visibleFieldOrder.lastWhere((k) => _controllers.containsKey(k),
+          orElse: () => key)
+          ? TextInputAction.done
+          : TextInputAction.next;
 
   String _fmt(String key) {
     final v = _values[key];
@@ -1057,9 +1050,7 @@ class _ModeScreenState extends State<ModeScreen>
     }
     // У овала диаметра нет (densityRefDiameter null) — опора наружный
     // контур целиком.
-    return widget.mode.shape == FilterShape.oval
-        ? ' (на наружном контуре)'
-        : '';
+    return widget.mode.shape == FilterShape.oval ? ' (на наружном контуре)' : '';
   }
 
   Widget _field(FieldDef f) {
@@ -1103,7 +1094,8 @@ class _ModeScreenState extends State<ModeScreen>
   // --- Фото изделия (#61 → #80) ---
 
   /// Все фото рабочего набора: фото открытой карточки + черновик.
-  List<String> get _allPhotos => [...?_selectedCard?.photos, ..._draftPhotos];
+  List<String> get _allPhotos =>
+      [...?_selectedCard?.photos, ..._draftPhotos];
 
   /// Горизонтальная лента миниатюр + плитка «добавить» в конце.
   Widget _photoStrip() {
@@ -1129,8 +1121,8 @@ class _ModeScreenState extends State<ModeScreen>
                 width: 72,
                 height: 72,
                 decoration: BoxDecoration(
-                  border:
-                      Border.all(color: Theme.of(context).colorScheme.outline),
+                  border: Border.all(
+                      color: Theme.of(context).colorScheme.outline),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Icon(Icons.add_a_photo_outlined,
@@ -1158,7 +1150,8 @@ class _ModeScreenState extends State<ModeScreen>
                             padding: const EdgeInsets.only(top: 6),
                             child: Text(
                               '$_photoAddDone из $_photoAddTotal',
-                              style: Theme.of(context).textTheme.labelSmall,
+                              style:
+                                  Theme.of(context).textTheme.labelSmall,
                             ),
                           ),
                       ],
@@ -1191,7 +1184,8 @@ class _ModeScreenState extends State<ModeScreen>
                 child: const Icon(Icons.broken_image_outlined),
               );
             }
-            return Image.file(f, width: 72, height: 72, fit: BoxFit.cover);
+            return Image.file(f,
+                width: 72, height: 72, fit: BoxFit.cover);
           },
         ),
       ),
@@ -1251,8 +1245,8 @@ class _ModeScreenState extends State<ModeScreen>
           });
         } catch (e) {
           if (mounted) {
-            ScaffoldMessenger.of(context)
-                .showSnackBar(SnackBar(content: Text('Фото не сохранено: $e')));
+            ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('Фото не сохранено: $e')));
           }
         }
         return;
@@ -1308,7 +1302,8 @@ class _ModeScreenState extends State<ModeScreen>
     if (!mounted) return;
     final deleted = await Navigator.of(context).push<int>(
       MaterialPageRoute(
-        builder: (_) => SizePhotoViewer(files: files, initialIndex: index),
+        builder: (_) =>
+            SizePhotoViewer(files: files, initialIndex: index),
       ),
     );
     if (deleted == null) return; // просмотр без удаления
@@ -1364,7 +1359,8 @@ class _ModeScreenState extends State<ModeScreen>
           ),
           IconButton(
             tooltip: 'Обновить из текущих данных',
-            onPressed: selected == null ? null : _updateSelectedCardFromFields,
+            onPressed:
+                selected == null ? null : _updateSelectedCardFromFields,
             icon: const Icon(Icons.sync),
           ),
           // Экспорт одной карточки файлом (#106 ч.2).
@@ -1381,7 +1377,9 @@ class _ModeScreenState extends State<ModeScreen>
         ]),
         // Лента фото изделия (#61 → #80): фото карточки + черновик.
         if (widget.sizePhotos != null &&
-            (selected != null || _draftPhotos.isNotEmpty || _addingPhoto))
+            (selected != null ||
+                _draftPhotos.isNotEmpty ||
+                _addingPhoto))
           _photoStrip(),
       ],
     );
@@ -1394,7 +1392,8 @@ class _ModeScreenState extends State<ModeScreen>
         '${_fmt('height')} × ⌀${_fmt('dOut')}/${_fmt('dIn')}',
       FilterShape.cone =>
         '${_fmt('height')} × ⌀${_fmt('dOutTop')}/${_fmt('dOutBottom')}',
-      FilterShape.oval => '${_fmt('height')} × ${_fmt('aOut')}×${_fmt('bOut')}',
+      FilterShape.oval =>
+        '${_fmt('height')} × ${_fmt('aOut')}×${_fmt('bOut')}',
     };
     return _section(
       key: 'geometry',
@@ -1462,6 +1461,7 @@ class _ModeScreenState extends State<ModeScreen>
       summary: summary,
       children: [
         DropdownButtonFormField<String>(
+          // Смена ключа сбрасывает состояние поля при смене/удалении материала.
           key: ValueKey(_selectedMaterial?.name),
           initialValue: _selectedMaterial?.name,
           // #56: без isExpanded пункт не ужимается по ширине поля —
@@ -1593,7 +1593,8 @@ class _ModeScreenState extends State<ModeScreen>
     final summary = '${pulse ? 'Импульсная' : 'Статический'} · '
         '${_dustTypeName ?? 'пыль не выбрана'} · '
         'Q=${_fmt('flow')} · ΔP₀=${_fmt('dpAllowed')}';
-    final flowField = widget.mode.fields.where((f) => f.key == 'flow').first;
+    final flowField =
+        widget.mode.fields.where((f) => f.key == 'flow').first;
     return _section(
       key: 'conditions',
       title: 'Условия эксплуатации',
@@ -1618,6 +1619,7 @@ class _ModeScreenState extends State<ModeScreen>
         ),
         const SizedBox(height: 10),
         DropdownButtonFormField<String>(
+          // Смена ключа обновляет initialValue при смене/удалении типа пыли.
           key: ValueKey(widget.dust?.find(_dustTypeName ?? '')?.name),
           initialValue: widget.dust?.find(_dustTypeName ?? '')?.name,
           decoration: const InputDecoration(labelText: 'Тип пыли'),
@@ -1641,8 +1643,8 @@ class _ModeScreenState extends State<ModeScreen>
             padding: const EdgeInsets.only(top: 4),
             child: Text(
               'В статическом режиме норма по пыли не применяется',
-              style:
-                  TextStyle(fontSize: 12, color: statusSecondaryColor(context)),
+              style: TextStyle(
+                  fontSize: 12, color: statusSecondaryColor(context)),
             ),
           ),
         const SizedBox(height: 10),
@@ -1724,7 +1726,8 @@ class _ModeScreenState extends State<ModeScreen>
               _materialSection(),
             _materialNotice(),
             _conditionsSection(),
-            if (_dustTypeName != null &&
+            if (widget.dust != null &&
+                _dustTypeName != null &&
                 _dustTypeName != 'Ручной ввод' &&
                 widget.dust?.find(_dustTypeName!) == null)
               Padding(
@@ -1829,8 +1832,8 @@ class _SaveCardDialogState extends State<_SaveCardDialog> {
       setState(() => _nameError = 'Укажите название');
       return; // без имени карточка не сохраняется
     }
-    Navigator.pop(
-        context, (name: name, comment: _commentController.text.trim()));
+    Navigator.pop(context,
+        (name: name, comment: _commentController.text.trim()));
   }
 
   @override
@@ -1879,7 +1882,8 @@ class _SizeNameDialog extends StatefulWidget {
     this.title = 'Сохранить размеры как типоразмер',
     this.initialValue,
     this.confirmLabel = 'Сохранить',
-    this.helperText = 'Сохранятся высота, крышки и диаметры текущего расчёта',
+    this.helperText =
+        'Сохранятся высота, крышки и диаметры текущего расчёта',
   });
 
   final String title;
@@ -2007,7 +2011,8 @@ class _InputFieldState extends State<_InputField>
                   : highlightColor.withValues(alpha: 1 - t),
               suffixIconConstraints:
                   const BoxConstraints(minWidth: 0, minHeight: 0),
-              suffixIcon: Row(mainAxisSize: MainAxisSize.min, children: [
+              suffixIcon:
+                  Row(mainAxisSize: MainAxisSize.min, children: [
                 if (widget.controller.text.isNotEmpty)
                   IconButton(
                     icon: const Icon(Icons.clear, size: 18),
@@ -2025,13 +2030,16 @@ class _InputFieldState extends State<_InputField>
                       showDragHandle: true,
                       builder: (ctx) => SafeArea(
                         child: Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                          padding:
+                              const EdgeInsets.fromLTRB(16, 0, 16, 24),
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(widget.field.label,
-                                  style: Theme.of(ctx).textTheme.titleMedium),
+                                  style: Theme.of(ctx)
+                                      .textTheme
+                                      .titleMedium),
                               const SizedBox(height: 8),
                               Text(widget.field.hint),
                             ],

@@ -101,7 +101,7 @@ void main() {
       );
 
   Future<GlobalKey<CalcScreenState>> pumpCalc(WidgetTester tester,
-      {ParamBus? bus}) async {
+      {ParamBus? bus, bool withDust = true}) async {
     tester.view.physicalSize = const Size(1000, 5000);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -114,7 +114,7 @@ void main() {
       bus: bus ?? (ParamBus()..update('material', 'Полотно', Object())),
       cards: cards,
       materials: materials,
-      dust: dust,
+      dust: withDust ? dust : null,
       velocityCeiling: () => 1.2,
     ))));
     await tester.pumpAndSettle();
@@ -266,6 +266,44 @@ void main() {
     await tester.pumpAndSettle();
     expect(await report(tester),
         contains('Расчёт выполнен на демонстрационных данных'));
+  });
+
+  testWidgets('своя запись М704 с заводскими числами не делает отчёт demo',
+      (tester) async {
+    final own = FilterMaterial(
+      name: 'М704',
+      group: '',
+      density: 180,
+      t: 0.46,
+      perm: 215,
+      tMax: 80,
+      chemResistant: false,
+      hMax: 70,
+    );
+    final c = card().copyWith(material: own.snapshot());
+    await tester.runAsync(() async {
+      await materials.add(own);
+      await cards.add(c);
+    });
+    expect(materials.isExample(own.name), isFalse);
+    expect(own.snapshot(), kFactoryM704Snapshot);
+    final key = await pumpCalc(tester);
+    key.currentState!.openFromCard(0, cardValuesForOpen(c), c.name);
+    await tester.pumpAndSettle();
+    expect(await report(tester),
+        isNot(contains('Расчёт выполнен на демонстрационных данных')));
+  });
+
+  testWidgets('без справочника пыли нет предупреждения о запасной норме',
+      (tester) async {
+    final c = card().copyWith(dustType: 'Особая пыль');
+    await tester.runAsync(() => cards.add(c));
+    final key = await pumpCalc(tester, withDust: false);
+    key.currentState!.openFromCard(0, cardValuesForOpen(c), c.name);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Типа пыли «Особая пыль» нет в справочнике'),
+        findsNothing);
+    expect(find.textContaining('Используется запасная норма'), findsNothing);
   });
 
   testWidgets('одно имя М704 не делает изменённый снимок demo', (tester) async {
