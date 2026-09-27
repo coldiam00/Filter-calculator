@@ -69,6 +69,18 @@ const kProvenanceFields = [
   'hMax',
 ];
 
+/// Поля с метками, которые уезжают в [MaterialSnapshot] (#89): ровно поля
+/// снимка, то есть то, что попадает в расчёт. `cleanClass` в ядро не идёт
+/// никогда — его метки в снимке нет.
+const kSnapshotProvenanceFields = [
+  'density',
+  't',
+  'perm',
+  'tMax',
+  'chemResistant',
+  'hMax',
+];
+
 /// Материал фильтровального полотна — запись справочника.
 class FilterMaterial {
   /// Ключ, уникален (колонка B).
@@ -217,6 +229,10 @@ class FilterMaterial {
         tMax: tMax,
         chemResistant: chemResistant,
         hMax: hMax,
+        provenance: {
+          for (final f in kSnapshotProvenanceFields)
+            if (provenance[f] != null) f: provenance[f]!,
+        },
       );
 
   FilterMaterial copy() => FilterMaterial.fromJson(toJson());
@@ -228,6 +244,14 @@ class FilterMaterial {
 /// в [CalcInputs] (`t`→thickness, `perm`→permeability, `density`→mediaDensity,
 /// `hMax`, `tMax`, `chemResistant`). Снимок сохраняется в историю и попадает
 /// в отчёт: после правки справочника расчёт из истории воспроизводится.
+///
+/// [provenance] (#89) — метки достоверности полей снимка на момент его
+/// снятия: отчёт предупреждает о предварительных значениях по меткам
+/// того же снимка, из которого взяты числа. Нет метки поля — «не
+/// указано»: ни предупреждения, ни паспорта. В равенство метки НЕ
+/// входят: на == держатся уведомление о расхождении со справочником
+/// и признак демо-материала, а снимки карточек, сохранённых до #89,
+/// меток не имеют.
 class MaterialSnapshot {
   final String name;
   final double density;
@@ -236,6 +260,7 @@ class MaterialSnapshot {
   final double? tMax;
   final bool? chemResistant;
   final double? hMax;
+  final Map<String, ProvenanceMark> provenance;
 
   const MaterialSnapshot({
     required this.name,
@@ -245,6 +270,7 @@ class MaterialSnapshot {
     this.tMax,
     this.chemResistant,
     this.hMax,
+    this.provenance = const {},
   });
 
   factory MaterialSnapshot.fromJson(Map<String, dynamic> j) => MaterialSnapshot(
@@ -255,6 +281,12 @@ class MaterialSnapshot {
         tMax: (j['tMax'] as num?)?.toDouble(),
         chemResistant: j['chemResistant'] as bool?,
         hMax: (j['hMax'] as num?)?.toDouble(),
+        // Незнакомый тег — provisional (ProvenanceMark.fromJson, #104).
+        provenance: {
+          for (final e
+              in (j['provenance'] as Map<String, dynamic>? ?? {}).entries)
+            e.key: ProvenanceMark.fromJson(e.value),
+        },
       );
 
   Map<String, dynamic> toJson() => {
@@ -265,7 +297,16 @@ class MaterialSnapshot {
         'tMax': tMax,
         'chemResistant': chemResistant,
         'hMax': hMax,
+        // Пустую карту не пишем: снимок без меток сериализуется побайтно
+        // как до #89 (формат карточки не меняется, версия остаётся 3).
+        if (provenance.isNotEmpty)
+          'provenance': {
+            for (final e in provenance.entries) e.key: e.value.toJson()
+          },
       };
+
+  /// Равенство — только по полям расчёта; метки не сравниваются (см.
+  /// описание класса).
   @override
   bool operator ==(Object other) =>
       other is MaterialSnapshot &&

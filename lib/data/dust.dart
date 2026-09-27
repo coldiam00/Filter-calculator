@@ -55,17 +55,22 @@ class DustType {
   DustType copy() => DustType.fromJson(toJson());
 }
 
+/// Запись типа пыли [name] — та самая, из которой [dustNormOr] берёт
+/// норму; null — тип не задан или его нет в справочнике. Одна точка
+/// поиска: метка нормы в отчёте (#89) берётся оттуда же, откуда число.
+DustType? findDustType(Iterable<DustType> types, String? name) {
+  if (name == null) return null;
+  final key = normalizeDustName(name);
+  for (final d in types) {
+    if (normalizeDustName(d.name) == key) return d;
+  }
+  return null;
+}
+
 /// Норма скорости для типа пыли [name]; неизвестный/незаданный тип →
 /// запасная норма [kDustNormFallback].
-double dustNormOr(Iterable<DustType> types, String? name) {
-  if (name != null) {
-    final key = normalizeDustName(name);
-    for (final d in types) {
-      if (normalizeDustName(d.name) == key) return d.vNorm;
-    }
-  }
-  return kDustNormFallback;
-}
+double dustNormOr(Iterable<DustType> types, String? name) =>
+    findDustType(types, name)?.vNorm ?? kDustNormFallback;
 
 /// Нормализация имени для проверки дублей.
 String normalizeDustName(String name) =>
