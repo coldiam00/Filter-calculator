@@ -186,7 +186,8 @@ void main() {
       expect(store.isExample('Свой материал'), isFalse);
     });
 
-    test('импорт помечает записи как пользовательскую правку', () async {
+    test('неизменённый круг сохраняет метки и не помечает запись изменённой',
+        () async {
       final dir = tempDir();
       final store = makeStore(dir);
       await store.load();
@@ -194,11 +195,13 @@ void main() {
       final preview = parseMaterialsExcel(bytes, store);
       await applyMaterialsExcelImport(store, preview, MaterialImportMode.merge);
 
-      // Заводская запись после импорта — «изменён относительно заводского».
-      expect(store.isModified('М704'), isTrue);
-      // Provenance — пользовательская правка (provisional), как при ручной.
+      // Запись вернулась побайтно заводской (метки — тоже, #159), поэтому
+      // «изменён относительно заводского» не горит. Правка → provisional —
+      // provenance_excel_materials_test.dart, группа C.
+      expect(store.isModified('М704'), isFalse);
       for (final f in kProvenanceFields) {
-        expect(store.find('М704')!.provenance[f]!.tag, Provenance.provisional,
+        expect(store.find('М704')!.provenance[f]!.tag,
+            f == 'hMax' ? Provenance.fieldVerified : Provenance.passport,
             reason: f);
       }
     });
@@ -404,7 +407,10 @@ void main() {
       final sheet = excel.tables[kMaterialExcelSheet]!;
       final header =
           sheet.rows.first.map((c) => c?.value?.toString() ?? '').toList();
-      expect(header, kMaterialExcelHeaders);
+      expect(header, [
+        ...kMaterialExcelHeaders,
+        ...kMaterialExcelProvenanceHeaders.values,
+      ]);
     });
 
     test('пустые строки в хвосте не считаются данными и ошибками', () async {

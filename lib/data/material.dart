@@ -69,6 +69,55 @@ const kProvenanceFields = [
   'hMax',
 ];
 
+/// Метки достоверности записи [incoming], пришедшей со стороны (импорт
+/// Excel; дальше — форма редактирования, #166), — по полю
+/// [kProvenanceFields] (#159).
+///
+/// [existing] — запись справочника с тем же именем в момент разбора
+/// (в режиме «заменить» — запись до замены), null — такой нет.
+/// [declared] — метки, заявленные вместе со значениями (колонки файла);
+/// нет ключа — колонка пуста или её нет.
+///
+/// По полю:
+///  - запись есть, значение изменилось → provisional без объекта и даты,
+///    ЧТО БЫ ни было заявлено: иначе колонка метки выдавала бы новое
+///    число за паспортное;
+///  - заявлено → заявленная метка (в т.ч. у новой записи: файл
+///    предприятия — источник его справочника);
+///  - запись есть, значение то же → прежняя метка (или её отсутствие);
+///  - записи нет → метки нет («не указано»).
+///
+/// Значения сравниваются разобранными, не текстом: 0.55 и
+/// 0.55000000000000004 — одно число; cleanClass — через
+/// [FilterMaterial.normalize] ('' и '—' — одно «пусто»); null == null.
+Map<String, ProvenanceMark> resolveMaterialProvenance(
+  FilterMaterial incoming, {
+  FilterMaterial? existing,
+  Map<String, ProvenanceMark> declared = const {},
+}) {
+  Object? value(FilterMaterial m, String field) => switch (field) {
+        'density' => m.density,
+        't' => m.t,
+        'perm' => m.perm,
+        'tMax' => m.tMax,
+        'chemResistant' => m.chemResistant,
+        'cleanClass' => FilterMaterial.normalize(m.cleanClass),
+        'hMax' => m.hMax,
+        _ => throw StateError('Поле без правила сравнения: $field'),
+      };
+  final result = <String, ProvenanceMark>{};
+  for (final f in kProvenanceFields) {
+    final ProvenanceMark? mark;
+    if (existing != null && value(existing, f) != value(incoming, f)) {
+      mark = const ProvenanceMark(Provenance.provisional);
+    } else {
+      mark = declared[f] ?? existing?.provenance[f];
+    }
+    if (mark != null) result[f] = mark;
+  }
+  return result;
+}
+
 /// Поля с метками, которые уезжают в [MaterialSnapshot] (#89): ровно поля
 /// снимка, то есть то, что попадает в расчёт. `cleanClass` в ядро не идёт
 /// никогда — его метки в снимке нет.

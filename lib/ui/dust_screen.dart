@@ -397,7 +397,7 @@ class _DustScreenState extends State<DustScreen> {
                               message: 'Изменён относительно заводского',
                               child: Icon(Icons.edit_note,
                                   color: statusSecondaryColor(context))),
-                        if (d.provenance.tag == mat.Provenance.provisional)
+                        if (d.provenance?.tag == mat.Provenance.provisional)
                           Tooltip(
                               message: 'Предварительное значение',
                               child: Icon(Icons.warning_amber,
@@ -453,7 +453,8 @@ class DustDetailScreen extends StatelessWidget {
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(d.vNorm.toStringAsFixed(2),
                   style: const TextStyle(fontWeight: FontWeight.w600)),
-              ProvenanceChip(mark: d.provenance),
+              // Нет метки — «не указано» (#159): значка нет.
+              if (d.provenance != null) ProvenanceChip(mark: d.provenance!),
             ]),
           ),
         ]),

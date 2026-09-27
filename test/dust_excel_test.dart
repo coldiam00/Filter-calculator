@@ -139,7 +139,7 @@ void main() {
         vNorm: 1.0,
         provenance: const ProvenanceMark(Provenance.passport),
       ));
-      expect(store.find('Своя пыль')!.provenance.tag, Provenance.passport);
+      expect(store.find('Своя пыль')!.provenance!.tag, Provenance.passport);
 
       final bytes = buildExcel([
         row(name: 'Своя пыль', vNorm: '1,1'), // обновление
@@ -151,11 +151,10 @@ void main() {
       expect(preview.added, 1);
       await applyDustExcelImport(store, preview, DustImportMode.merge);
 
-      expect(store.find('Своя пыль')!.provenance.tag, Provenance.provisional);
-      expect(
-          store.find('Новая пыль')!.provenance.tag, Provenance.provisional);
+      expect(store.find('Своя пыль')!.provenance!.tag, Provenance.provisional);
+      expect(store.find('Новая пыль')!.provenance, isNull);
       // Метка не просто provisional «по умолчанию»: паспортной она не стала.
-      expect(store.find('Своя пыль')!.provenance.tag,
+      expect(store.find('Своя пыль')!.provenance!.tag,
           isNot(Provenance.passport));
     });
   });
@@ -420,7 +419,7 @@ void main() {
       final sheet = excel.tables[kDustExcelSheet]!;
       final header =
           sheet.rows.first.map((c) => c?.value?.toString() ?? '').toList();
-      expect(header, kDustExcelHeaders);
+      expect(header, [...kDustExcelHeaders, kDustExcelProvenanceHeader]);
       expect(header[2], contains('м/мин'));
       expect(header, isNot(contains('vNorm')));
     });

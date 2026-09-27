@@ -8,9 +8,13 @@
 /// опционального поля = null, обязательного = ошибка строки. Битые строки
 /// не роняют остальные: они попадают в отчёт [MaterialExcelPreview.errors].
 ///
-/// Импортированные записи получают provenance = пользовательская правка
-/// ([FilterMaterial.customProvenance]) — маркеры «изменён» работают как
-/// при ручной правке.
+/// Метки достоверности (#159) — необязательные колонки
+/// [kMaterialExcelProvenanceHeaders] после обязательных, по одной на поле
+/// [kProvenanceFields]; текст ячейки — provenance_text.dart. Метки
+/// выставляются при РАЗБОРЕ по правилу [resolveMaterialProvenance]:
+/// изменённое значение — provisional независимо от колонки, то же
+/// значение — метка из колонки или прежняя. Файл без этих колонок
+/// (прежний формат, сторонний писатель) читается как раньше.
 library;
 
 import 'dart:convert';
@@ -19,6 +23,7 @@ import 'package:excel/excel.dart';
 
 import 'catalog_store.dart';
 import 'material.dart';
+import 'provenance_text.dart';
 import 'xlsx_io.dart';
 
 // Обвязка .xlsx (чтение ячейки, декодирование с запасным проходом для
@@ -44,6 +49,22 @@ const kMaterialExcelHeaders = [
   'H_max гофры, мм',
   'Примечание',
 ];
+
+/// Заголовки необязательных колонок меток достоверности (#159): поле
+/// [kProvenanceFields] → заголовок. Экспорт пишет их после
+/// [kMaterialExcelHeaders] в этом порядке; импорт ищет их по точному
+/// тексту среди колонок после обязательных, порядок не важен. Отдельно
+/// от [kMaterialExcelHeaders]: те обязательны, эти — нет, и файл прежнего
+/// формата (13 колонок) обязан читаться.
+const kMaterialExcelProvenanceHeaders = {
+  'density': 'Достоверность: плотность',
+  't': 'Достоверность: толщина',
+  'perm': 'Достоверность: проницаемость',
+  'tMax': 'Достоверность: рабочая температура',
+  'chemResistant': 'Достоверность: хим. стойкость',
+  'cleanClass': 'Достоверность: класс очистки',
+  'hMax': 'Достоверность: H_max',
+};
 
 /// Имя листа в файле экспорта.
 const kMaterialExcelSheet = 'Материалы';
@@ -117,7 +138,10 @@ List<int> exportMaterialsExcel(List<FilterMaterial> items) {
   excel.delete('Sheet1');
   excel.setDefaultSheet(kMaterialExcelSheet);
 
-  sheet.appendRow([for (final h in kMaterialExcelHeaders) TextCellValue(h)]);
+  sheet.appendRow([
+    for (final h in kMaterialExcelHeaders) TextCellValue(h),
+    for (final h in kMaterialExcelProvenanceHeaders.values) TextCellValue(h),
+  ]);
   for (final m in items) {
     sheet.appendRow([
       TextCellValue(m.name),
@@ -135,6 +159,10 @@ List<int> exportMaterialsExcel(List<FilterMaterial> items) {
       TextCellValue(m.process),
       m.hMax == null ? null : DoubleCellValue(m.hMax!),
       m.note == null ? null : TextCellValue(m.note!),
+      for (final f in kMaterialExcelProvenanceHeaders.keys)
+        m.provenance[f] == null
+            ? null
+            : TextCellValue(formatProvenanceText(m.provenance[f]!)),
     ]);
   }
   _appendHelpSheet(excel);
@@ -169,10 +197,32 @@ void _appendHelpSheet(Excel excel) {
         'плотность 100–400, толщина 0,3–1,5, проницаемость 50–500, '
         'H_max 20–80.')
   ]);
+  sheet.appendRow([
+    TextCellValue('Колонки «Достоверность: …» необязательны — по одной на '
+        'плотность, толщину, проницаемость, рабочую температуру, хим. '
+        'стойкость, класс очистки и H_max. Значения: паспорт / измерено / '
+        'предварительное значение / проверено на объекте.')
+  ]);
+  sheet.appendRow([
+    TextCellValue('После значения можно указать объект и дату: проверено на '
+        'объекте, объект: «Гофровочное оборудование», дата: «19.08.2026». '
+        'Знак » внутри ёлочек пишется дважды: »».')
+  ]);
+  sheet.appendRow([
+    TextCellValue('Пустая ячейка метки: у материала, который уже есть в '
+        'справочнике, — прежняя метка; у нового — «не указано».')
+  ]);
+  sheet.appendRow([
+    TextCellValue('Значение изменено относительно справочника — метка поля '
+        'становится «предварительное значение», что бы ни стояло в колонке.')
+  ]);
   sheet.appendRow([TextCellValue('')]);
   // Заголовки + одна заполненная строка-пример (все значения — в
   // допустимых диапазонах).
-  sheet.appendRow([for (final h in kMaterialExcelHeaders) TextCellValue(h)]);
+  sheet.appendRow([
+    for (final h in kMaterialExcelHeaders) TextCellValue(h),
+    for (final h in kMaterialExcelProvenanceHeaders.values) TextCellValue(h),
+  ]);
   sheet.appendRow([
     TextCellValue('Пример полотна'),
     TextCellValue('Синтетика'),
@@ -187,6 +237,14 @@ void _appendHelpSheet(Excel excel) {
     TextCellValue('Окраска'),
     DoubleCellValue(50),
     null,
+    TextCellValue('паспорт'),
+    TextCellValue('измерено'),
+    TextCellValue('предварительное значение'),
+    TextCellValue('паспорт'),
+    TextCellValue('паспорт'),
+    null,
+    TextCellValue('проверено на объекте, объект: «Гофровочное '
+        'оборудование», дата: «19.08.2026»'),
   ]);
 }
 
@@ -222,6 +280,20 @@ MaterialExcelPreview parseMaterialsExcel(
           '«${kMaterialExcelHeaders[i]}», в файле — «$got»');
     }
   }
+  // Колонки меток — по точному тексту среди колонок после обязательных;
+  // незнакомые колонки, как и раньше, не читаются.
+  final markColumns = <String, int>{};
+  for (final e in kMaterialExcelProvenanceHeaders.entries) {
+    final at = [
+      for (var i = kMaterialExcelHeaders.length; i < header.length; i++)
+        if (header[i] == e.value) i,
+    ];
+    if (at.length > 1) {
+      throw FormatException('Колонка «${e.value}» встречается '
+          '${at.length} раза — неясно, какую читать');
+    }
+    if (at.isNotEmpty) markColumns[e.key] = at.single;
+  }
 
   final items = <FilterMaterial>[];
   final errors = <MaterialRowError>[];
@@ -232,8 +304,10 @@ MaterialExcelPreview parseMaterialsExcel(
     final cells = rows[r];
     String cell(int i) => i < cells.length ? cellText(cells[i]) : '';
     // Полностью пустые строки пропускаем молча (хвост таблицы).
-    if (List.generate(kMaterialExcelHeaders.length, cell)
-        .every((s) => s.isEmpty)) {
+    if ([
+      ...List.generate(kMaterialExcelHeaders.length, cell),
+      for (final i in markColumns.values) cell(i),
+    ].every((s) => s.isEmpty)) {
       continue;
     }
     totalRows++;
@@ -275,9 +349,20 @@ MaterialExcelPreview parseMaterialsExcel(
       }
     }
 
+    final declared = <String, ProvenanceMark>{};
+    for (final e in markColumns.entries) {
+      final raw = cell(e.value);
+      if (raw.isEmpty) continue;
+      final mark = parseProvenanceText(raw);
+      if (mark == null) {
+        rowErrors.add('${kMaterialExcelProvenanceHeaders[e.key]}: '
+            'незнакомое значение «$raw» — $kProvenanceTextHelp');
+      } else {
+        declared[e.key] = mark;
+      }
+    }
+
     if (rowErrors.isEmpty) {
-      // provenance не передаём: импорт = пользовательская правка
-      // (customProvenance по умолчанию), маркер «изменён» сработает.
       final m = FilterMaterial(
         name: name,
         group: FilterMaterial.normalize(cell(1)),
@@ -292,7 +377,12 @@ MaterialExcelPreview parseMaterialsExcel(
         process: cell(10).trim(),
         hMax: hMax,
         note: cell(12).trim().isEmpty ? null : cell(12).trim(),
+        provenance: const {},
       );
+      // Метки — здесь, при разборе, против записи справочника ДО
+      // применения (в «заменить» — до замены); apply их не пересчитывает.
+      m.provenance = resolveMaterialProvenance(m,
+          existing: catalog.find(name), declared: declared);
       // Дубль внутри самого файла — ошибка; совпадение со справочником —
       // не ошибка (в режиме «объединить» это обновление).
       final issues = validateMaterial(m,
