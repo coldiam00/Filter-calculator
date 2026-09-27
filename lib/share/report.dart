@@ -12,6 +12,7 @@ import 'package:share_plus/share_plus.dart';
 import '../data/material.dart';
 import '../engine/calculator.dart';
 import '../ui/fields.dart';
+import 'provisional_warning.dart';
 import 'velocity_limit_text.dart';
 
 /// Формирование текстовой сводки и PDF-отчёта по расчёту.
@@ -34,9 +35,23 @@ class ReportBuilder {
   /// Материал расчёта — заводской пример (демонстрационные данные).
   /// Признак вычисляется там, где справочник доступен (mode_screen.dart),
   /// и передаётся отдельным полем: сам [ReportBuilder] справочника не видит,
-  /// а формат [MaterialSnapshot] (карточки, .fcards) менять нельзя (#116).
+  /// а «пример ли это» — свойство записи справочника, не снимка: в
+  /// [MaterialSnapshot] его нет (#116; метки достоверности в снимок
+  /// с #89 входят, признак примера — нет).
   /// true — в сводку и PDF добавляется строка о демонстрационных данных.
   final bool demoMaterial;
+
+  /// Толщина на форме изменена вручную (#89): в расчёт ушло число
+  /// с формы, а не из снимка, — предупреждение называет её «введена
+  /// вручную», какой бы ни была метка t снимка. Признак вычисляет экран.
+  final bool thicknessManual;
+
+  /// Метка достоверности нормы скорости выбранного типа пыли (#89).
+  /// Норма берётся из ЖИВОГО справочника пыли (снимка нормы в карточке
+  /// пока нет, #164) — оттуда же и метка; её, как [demoMaterial],
+  /// вычисляет экран. null — «Ручной ввод» или типа нет в справочнике
+  /// (действует запасная норма, это не метка достоверности).
+  final ProvenanceMark? dustNormProvenance;
 
   final String? dustTypeName;
   final WorkMode? workMode;
@@ -60,6 +75,8 @@ class ReportBuilder {
     required this.result,
     this.material,
     this.demoMaterial = false,
+    this.thicknessManual = false,
+    this.dustNormProvenance,
     this.dustTypeName,
     this.workMode,
     this.dpAllowed,
@@ -76,6 +93,18 @@ class ReportBuilder {
   /// источник для текстовой сводки и PDF, чтобы они не разошлись.
   static const _demoDataLine = 'Расчёт выполнен на демонстрационных данных '
       'материала, поставляемых с приложением как пример.';
+
+  /// Предупреждение о предварительных значениях (#89); null — их нет
+  /// среди повлиявших на расчёт, отчёт побайтно прежний. Единый источник
+  /// для сводки и PDF.
+  String? get _provisionalWarning => provisionalWarningText(provisionalInputs(
+        result: result,
+        material: material,
+        thicknessManual: thicknessManual,
+        aggressive: aggressive,
+        dustTypeName: dustTypeName,
+        dustNormProvenance: dustNormProvenance,
+      ));
 
   /// Отступ под каждым снимком раздела «Фотографии изделия» (#96).
   /// Единственный источник значения: используется и в [_pdfPhoto], и
@@ -131,7 +160,15 @@ class ReportBuilder {
     final b = StringBuffer()
       ..writeln('КАЛЬКУЛЯТОР КАРТРИДЖНЫХ ФИЛЬТРОВ v4.11')
       ..writeln(modeTitleFor(mode, calcMode))
-      ..writeln(_dateFmt.format(DateTime.now()))
+      ..writeln(_dateFmt.format(DateTime.now()));
+    // #89: отдельный абзац до входных данных — только при предупреждении.
+    final warning = _provisionalWarning;
+    if (warning != null) {
+      b
+        ..writeln()
+        ..writeln(warning);
+    }
+    b
       ..writeln()
       ..writeln('ВХОДНЫЕ ДАННЫЕ:');
     for (final f in _inputFields()) {
@@ -217,6 +254,7 @@ class ReportBuilder {
             2 * _photoGap) /
         2;
     final doc = pw.Document();
+    final warning = _provisionalWarning;
     // #96: фото читаются и проверяются до сборки документа; битый или
     // удалённый файл пропускается и не роняет отчёт (по образцу
     // SizePhotoStore.addAll, где ошибка одного файла не роняет пачку).
@@ -253,6 +291,21 @@ class ReportBuilder {
             pw.Text(
                 '${modeTitleFor(mode, calcMode)} · ${_dateFmt.format(DateTime.now())}',
                 style: pw.TextStyle(font: font, fontSize: 10)),
+            // #89: заметный блок под заголовком, до входных данных —
+            // жирным, в рамке цвета предупреждения, не мелким шрифтом.
+            if (warning != null) ...[
+              pw.SizedBox(height: 12),
+              pw.Container(
+                padding: const pw.EdgeInsets.all(8),
+                decoration: pw.BoxDecoration(
+                  color: PdfColors.amber50,
+                  border: pw.Border.all(color: PdfColors.orange800, width: 1.5),
+                ),
+                child: pw.Text(warning,
+                    style: pw.TextStyle(
+                        font: bold, fontSize: 11, color: PdfColors.red900)),
+              ),
+            ],
             pw.SizedBox(height: 16),
             pw.Column(
                 crossAxisAlignment: pw.CrossAxisAlignment.start,

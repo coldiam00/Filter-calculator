@@ -611,6 +611,12 @@ class _ModeScreenState extends State<ModeScreen>
       result: result,
       material: _materialSnapshot,
       demoMaterial: _materialIsDemo,
+      thicknessManual: _materialModified,
+      // Метка нормы — из той же записи живого справочника, из которой
+      // _buildInputs берёт саму норму (#89; снимок нормы — #164).
+      dustNormProvenance: widget.dust == null
+          ? null
+          : findDustType(widget.dust!.items, _dustTypeName)?.provenance,
       dustTypeName: _dustTypeName,
       workMode: _workMode,
       dpAllowed: _values['dpAllowed'],
