@@ -25,8 +25,8 @@ void main() {
         nameOf: (m) => m.name,
       );
 
-  /// Сравнение всех полей каталога (provenance намеренно исключён:
-  /// импорт помечает записи как пользовательскую правку).
+  /// Сравнение всех полей каталога (provenance намеренно исключён: метки
+  /// ставит правило #159, их проверяет provenance_excel_materials_test).
   void expectSameCatalogFields(FilterMaterial a, FilterMaterial b) {
     expect(b.name, a.name);
     expect(b.group, a.group);
