@@ -25,8 +25,10 @@ class DustType {
 
   /// Метка достоверности нормы: passport — документированный источник
   /// (сварка/резка: Camfil, PORVOO — источники в [note]); provisional —
-  /// предварительное значение (жёлтый значок).
-  ProvenanceMark provenance;
+  /// предварительное значение (жёлтый значок); null — «не указано»:
+  /// новая запись из файла без метки (#159). Умолчание конструктора —
+  /// provisional: null появляется только из импорта.
+  ProvenanceMark? provenance;
 
   DustType({
     required this.name,
@@ -41,7 +43,10 @@ class DustType {
         character: j['character'] as String,
         vNorm: (j['vNorm'] as num).toDouble(),
         note: j['note'] as String?,
-        provenance: ProvenanceMark.fromJson(j['provenance']),
+        // null — «не указано» (#159); ProvenanceMark.fromJson(null) упал бы.
+        provenance: j['provenance'] == null
+            ? null
+            : ProvenanceMark.fromJson(j['provenance']),
       );
 
   Map<String, dynamic> toJson() => {
@@ -49,7 +54,7 @@ class DustType {
         'character': character,
         'vNorm': vNorm,
         'note': note,
-        'provenance': provenance.toJson(),
+        'provenance': provenance?.toJson(),
       };
 
   DustType copy() => DustType.fromJson(toJson());
@@ -71,6 +76,28 @@ DustType? findDustType(Iterable<DustType> types, String? name) {
 /// запасная норма [kDustNormFallback].
 double dustNormOr(Iterable<DustType> types, String? name) =>
     findDustType(types, name)?.vNorm ?? kDustNormFallback;
+
+/// Метка достоверности записи [incoming], пришедшей со стороны (импорт
+/// Excel; дальше — форма редактирования, #166), — одна на запись (#159).
+/// Правило то же, что у материалов ([resolveMaterialProvenance]), но
+/// сравнивается только норма vNorm: характер и примечание метку не
+/// трогают.
+///
+///  - запись [existing] есть, vNorm изменилась → provisional без объекта
+///    и даты, что бы ни было заявлено в [declared];
+///  - заявлено → заявленная метка;
+///  - запись есть, vNorm та же → прежняя метка;
+///  - записи нет → null («не указано»).
+ProvenanceMark? resolveDustProvenance(
+  DustType incoming, {
+  DustType? existing,
+  ProvenanceMark? declared,
+}) {
+  if (existing != null && existing.vNorm != incoming.vNorm) {
+    return const ProvenanceMark(Provenance.provisional);
+  }
+  return declared ?? existing?.provenance;
+}
 
 /// Нормализация имени для проверки дублей.
 String normalizeDustName(String name) =>

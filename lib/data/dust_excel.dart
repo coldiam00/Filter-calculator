@@ -8,10 +8,13 @@
 /// опционального поля = null, обязательного = ошибка строки. Битые строки
 /// не роняют остальные: они попадают в отчёт [DustExcelPreview.errors].
 ///
-/// Метки достоверности в файл НЕ выносятся (решение #122, пункт A2): любая
-/// запись, которой коснулся импорт, получает provisional — число приехало из
-/// пользовательского файла, называть его паспортным не за что. Так же
-/// устроен импорт материалов ([FilterMaterial.customProvenance]).
+/// Метка достоверности нормы (#159; отменяет решение #122, пункт A2
+/// «метки в файл не выносятся») — необязательная колонка
+/// [kDustExcelProvenanceHeader] после обязательных; текст ячейки —
+/// provenance_text.dart. Метка выставляется при РАЗБОРЕ по правилу
+/// [resolveDustProvenance]: изменённая норма — provisional независимо от
+/// колонки, та же — метка из колонки или прежняя, новая запись без
+/// метки — null («не указано»). Файл без колонки читается как раньше.
 ///
 /// Применение — либо целиком, либо никак (#122, пункт A4): файл с ошибками
 /// строк НЕ применяется частично, см. [applyDustExcelImport].
@@ -23,7 +26,7 @@ import 'package:excel/excel.dart';
 
 import 'catalog_store.dart';
 import 'dust.dart';
-import 'material.dart' show Provenance, ProvenanceMark;
+import 'provenance_text.dart';
 import 'xlsx_io.dart';
 
 /// Фиксированные русские заголовки колонок листа «Пыль».
@@ -34,6 +37,12 @@ const kDustExcelHeaders = [
   'Норма скорости v_норма, м/мин',
   'Примечание',
 ];
+
+/// Заголовок необязательной колонки метки достоверности нормы (#159).
+/// Экспорт пишет её после [kDustExcelHeaders]; импорт ищет по точному
+/// тексту среди колонок после обязательных. Отдельно от
+/// [kDustExcelHeaders]: файл прежнего формата (4 колонки) обязан читаться.
+const kDustExcelProvenanceHeader = 'Достоверность: v_норма';
 
 /// Имя листа в файле экспорта.
 const kDustExcelSheet = 'Пыль';
@@ -110,13 +119,19 @@ List<int> exportDustExcel(List<DustType> items) {
   excel.delete('Sheet1');
   excel.setDefaultSheet(kDustExcelSheet);
 
-  sheet.appendRow([for (final h in kDustExcelHeaders) TextCellValue(h)]);
+  sheet.appendRow([
+    for (final h in kDustExcelHeaders) TextCellValue(h),
+    TextCellValue(kDustExcelProvenanceHeader),
+  ]);
   for (final d in items) {
     sheet.appendRow([
       TextCellValue(d.name),
       TextCellValue(d.character),
       DoubleCellValue(d.vNorm),
       d.note == null ? null : TextCellValue(d.note!),
+      d.provenance == null
+          ? null
+          : TextCellValue(formatProvenanceText(d.provenance!)),
     ]);
   }
   _appendHelpSheet(excel);
@@ -159,15 +174,38 @@ void _appendHelpSheet(Excel excel) {
     TextCellValue('Норма применяется только в импульсном режиме; '
         'в статическом лимит задаёт допуск ΔP₀.')
   ]);
+  sheet.appendRow([
+    TextCellValue('Колонка «$kDustExcelProvenanceHeader» необязательна. '
+        'Значения: паспорт / измерено / предварительное значение / '
+        'проверено на объекте.')
+  ]);
+  sheet.appendRow([
+    TextCellValue('После значения можно указать объект и дату: проверено на '
+        'объекте, объект: «Цех №1», дата: «19.08.2026». Знак » внутри '
+        'ёлочек пишется дважды: »».')
+  ]);
+  sheet.appendRow([
+    TextCellValue('Пустая ячейка метки: у процесса, который уже есть в '
+        'справочнике, — прежняя метка; у нового — «не указано».')
+  ]);
+  sheet.appendRow([
+    TextCellValue('Норма изменена относительно справочника — метка становится '
+        '«предварительное значение», что бы ни стояло в колонке. Характер '
+        'и примечание метку не меняют.')
+  ]);
   sheet.appendRow([TextCellValue('')]);
   // Заголовки + одна заполненная строка-пример (норма в допустимом
   // диапазоне). Строка лежит на листе-подсказке и в импорт не попадает.
-  sheet.appendRow([for (final h in kDustExcelHeaders) TextCellValue(h)]);
+  sheet.appendRow([
+    for (final h in kDustExcelHeaders) TextCellValue(h),
+    TextCellValue(kDustExcelProvenanceHeader),
+  ]);
   sheet.appendRow([
     TextCellValue('Пример процесса'),
     TextCellValue('Среднедисперсная, сухая'),
     DoubleCellValue(1.0),
     TextCellValue('Пример заполнения'),
+    TextCellValue('предварительное значение'),
   ]);
 }
 
@@ -203,6 +241,17 @@ DustExcelPreview parseDustExcel(
           '«${kDustExcelHeaders[i]}», в файле — «$got»');
     }
   }
+  // Колонка метки — по точному тексту среди колонок после обязательных;
+  // незнакомые колонки, как и раньше, не читаются.
+  final markAt = [
+    for (var i = kDustExcelHeaders.length; i < header.length; i++)
+      if (header[i] == kDustExcelProvenanceHeader) i,
+  ];
+  if (markAt.length > 1) {
+    throw FormatException('Колонка «$kDustExcelProvenanceHeader» '
+        'встречается ${markAt.length} раза — неясно, какую читать');
+  }
+  final markColumn = markAt.isEmpty ? null : markAt.single;
 
   final items = <DustType>[];
   final errors = <DustRowError>[];
@@ -213,7 +262,10 @@ DustExcelPreview parseDustExcel(
     final cells = rows[r];
     String cell(int i) => i < cells.length ? cellText(cells[i]) : '';
     // Полностью пустые строки пропускаем молча (хвост таблицы).
-    if (List.generate(kDustExcelHeaders.length, cell).every((s) => s.isEmpty)) {
+    if ([
+      ...List.generate(kDustExcelHeaders.length, cell),
+      if (markColumn != null) cell(markColumn),
+    ].every((s) => s.isEmpty)) {
       continue;
     }
     totalRows++;
@@ -239,6 +291,12 @@ DustExcelPreview parseDustExcel(
     final character = cell(1).trim();
     final vNorm = num(2, 'v_норма', required: true);
     final note = cell(3).trim();
+    final markRaw = markColumn == null ? '' : cell(markColumn);
+    final declared = markRaw.isEmpty ? null : parseProvenanceText(markRaw);
+    if (markRaw.isNotEmpty && declared == null) {
+      rowErrors.add('$kDustExcelProvenanceHeader: незнакомое значение '
+          '«$markRaw» — $kProvenanceTextHelp');
+    }
 
     if (rowErrors.isEmpty) {
       final d = DustType(
@@ -248,10 +306,11 @@ DustExcelPreview parseDustExcel(
         character: character.isEmpty ? '—' : character,
         vNorm: vNorm!,
         note: note.isEmpty ? null : note,
-        // Метка достоверности в файл не выносится: импорт = пользовательский
-        // файл, поэтому provisional — и для новой записи, и для обновлённой.
-        provenance: const ProvenanceMark(Provenance.provisional),
       );
+      // Метка — здесь, при разборе, против записи справочника ДО
+      // применения (в «заменить» — до замены); apply её не пересчитывает.
+      d.provenance = resolveDustProvenance(d,
+          existing: catalog.find(name), declared: declared);
       // Дубль внутри самого файла — ошибка; совпадение со справочником —
       // не ошибка (в режиме «объединить» это обновление).
       final issues = validateDustType(d,

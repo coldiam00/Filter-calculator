@@ -62,11 +62,11 @@ void main() {
         if (documented.contains(d.name)) {
           // Отраслевые публикации (Camfil, PORVOO — источники в note)
           // НЕ provisional: passport как «документированный источник».
-          expect(d.provenance.tag, Provenance.passport, reason: d.name);
+          expect(d.provenance!.tag, Provenance.passport, reason: d.name);
           expect(d.note, isNotNull, reason: d.name); // источник указан
           passportCount++;
         } else {
-          expect(d.provenance.tag, Provenance.provisional, reason: d.name);
+          expect(d.provenance!.tag, Provenance.provisional, reason: d.name);
           provisionalCount++;
         }
       }

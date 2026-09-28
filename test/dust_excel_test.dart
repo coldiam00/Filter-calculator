@@ -30,7 +30,7 @@ void main() {
       );
 
   /// Сравнение всех полей записи. Provenance сравнивается ОТДЕЛЬНО в тестах
-  /// про метку: импорт помечает записи как пользовательский файл, и молчаливое
+  /// про метку: её ставит правило #159 (resolveDustProvenance), и молчаливое
   /// «все поля совпали» эту половину контракта не проверяет.
   void expectSameDustFields(DustType a, DustType b) {
     expect(b.name, a.name);
@@ -128,8 +128,8 @@ void main() {
       }
     });
 
-    test('метка достоверности после импорта — provisional и для новой, '
-        'и для обновлённой', () async {
+    test('метка достоверности после импорта — provisional для обновлённой '
+        '(норма изменена), null для новой без колонки метки', () async {
       final store = makeStore(tempDir());
       await store.load();
       // Существующая запись с «паспортной» меткой: импорт обязан её сбросить.
@@ -139,7 +139,7 @@ void main() {
         vNorm: 1.0,
         provenance: const ProvenanceMark(Provenance.passport),
       ));
-      expect(store.find('Своя пыль')!.provenance.tag, Provenance.passport);
+      expect(store.find('Своя пыль')!.provenance!.tag, Provenance.passport);
 
       final bytes = buildExcel([
         row(name: 'Своя пыль', vNorm: '1,1'), // обновление
@@ -151,11 +151,10 @@ void main() {
       expect(preview.added, 1);
       await applyDustExcelImport(store, preview, DustImportMode.merge);
 
-      expect(store.find('Своя пыль')!.provenance.tag, Provenance.provisional);
-      expect(
-          store.find('Новая пыль')!.provenance.tag, Provenance.provisional);
+      expect(store.find('Своя пыль')!.provenance!.tag, Provenance.provisional);
+      expect(store.find('Новая пыль')!.provenance, isNull);
       // Метка не просто provisional «по умолчанию»: паспортной она не стала.
-      expect(store.find('Своя пыль')!.provenance.tag,
+      expect(store.find('Своя пыль')!.provenance!.tag,
           isNot(Provenance.passport));
     });
   });
@@ -420,7 +419,7 @@ void main() {
       final sheet = excel.tables[kDustExcelSheet]!;
       final header =
           sheet.rows.first.map((c) => c?.value?.toString() ?? '').toList();
-      expect(header, kDustExcelHeaders);
+      expect(header, [...kDustExcelHeaders, kDustExcelProvenanceHeader]);
       expect(header[2], contains('м/мин'));
       expect(header, isNot(contains('vNorm')));
     });
