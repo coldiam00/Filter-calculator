@@ -17,6 +17,7 @@ import 'package:filter_calculator/data/product_card.dart';
 import 'package:filter_calculator/engine/calculator.dart';
 import 'package:filter_calculator/ui/calc_screen.dart';
 import 'package:filter_calculator/ui/fields.dart';
+import 'package:filter_calculator/ui/mode_screen.dart' show publishCardToBus;
 import 'package:filter_calculator/ui/results_view.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -152,18 +153,12 @@ void main() {
     return key;
   }
 
-  /// Открытие из «Базы» — как main.dart _openFromBase: условия в шину,
-  /// потом openFromCard.
+  /// Открытие из «Базы» — тем же кодом, что main.dart _openFromBase:
+  /// условия в шину (publishCardToBus), потом openFromCard.
   Future<void> openFromBase(WidgetTester tester,
       GlobalKey<CalcScreenState> key, ProductCard c) async {
-    final open = cardValuesForOpen(c);
-    final src = Object();
-    bus.updateAll(open, src);
-    bus.update('material', c.material.name, src);
-    bus.update('workMode', c.workMode, src);
-    bus.update('aggressive', c.aggressive, src);
-    bus.update('dustType', c.dustType, src);
-    key.currentState!.openFromCard(0, open, c.name);
+    publishCardToBus(bus, c, Object());
+    key.currentState!.openFromCard(0, cardValuesForOpen(c), c.name);
     await tester.pumpAndSettle();
   }
 
@@ -172,10 +167,24 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  /// Файловые операции store — в реальной зоне.
-  Future<void> flushIo(WidgetTester tester) async {
-    await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 200)));
+  /// Дождаться, пока запись базы карточек, начатая экраном, дойдёт до
+  /// диска целиком ([done] — по содержимому файла, временного файла
+  /// нет). Экран пишет в UI-колбэке, то есть в fake-зоне теста: шаги
+  /// атомарной записи продвигаются только чередованием реальной зоны и
+  /// pump. Недописанная запись держит файл открытым, и на Windows
+  /// уборка каталога в tearDown падает.
+  Future<void> waitCardsOnDisk(
+      WidgetTester tester, bool Function(String json) done) async {
+    final file = File('${dir.path}/cards.json');
+    final tmp = File('${file.path}.tmp');
+    bool written() =>
+        file.existsSync() && !tmp.existsSync() && done(file.readAsStringSync());
+    for (var i = 0; i < 200 && !written(); i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pump();
+    }
+    expect(written(), isTrue, reason: 'запись базы карточек не завершилась');
     await tester.pumpAndSettle();
   }
 
@@ -202,7 +211,7 @@ void main() {
     await tester.tap(find.descendant(
         of: find.byType(AlertDialog), matching: find.text('Сохранить')));
     await tester.pumpAndSettle();
-    await flushIo(tester);
+    await waitCardsOnDisk(tester, (json) => json.contains(name));
     return cards.find(name)!;
   }
 
@@ -301,6 +310,22 @@ void main() {
     expect(saved.toJson().containsKey('dustNorm'), isFalse);
 
     await openFromBase(tester, key, saved);
+    expectDustLimit(tester, kDustNormFallback);
+  });
+
+  testWidgets(
+      'D11 (дефект): карточка без типа открыта из «Базы»; событие шины с '
+      'другой вкладки не переключает её на «Ручной ввод» 1.0 из справочника',
+      (tester) async {
+    final key = await pumpCalc(tester);
+    await fillForm(tester);
+    final saved = await saveAs(tester, 'Без пыли');
+    expect(saved.dustType, manualEntry);
+    await openFromBase(tester, key, saved);
+    expectDustLimit(tester, kDustNormFallback);
+    // Другая вкладка меняет общее поле — обычное событие шины.
+    bus.update('flow', 610.0, Object());
+    await tester.pumpAndSettle();
     expectDustLimit(tester, kDustNormFallback);
   });
 
@@ -422,7 +447,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Записать'));
     await tester.pumpAndSettle();
-    await flushIo(tester);
+    await waitCardsOnDisk(tester, (json) => json.contains('Особая пыль'));
     final saved = cards.find(c.name)!;
     expect(saved.dustType, 'Особая пыль');
     expect(saved.toJson().containsKey('dustNorm'), isFalse);

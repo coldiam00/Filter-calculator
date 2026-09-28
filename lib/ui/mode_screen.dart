@@ -24,6 +24,27 @@ import 'size_photo_viewer.dart';
 
 /// Экран одного режима расчёта: сворачиваемые секции полей + живой
 /// результат (UI ввода 2.0, #28).
+/// Тип пыли карточки на экране (#164). «Ручной ввод» в карточке без
+/// нормы — метка «тип не выбран» (запасная норма), null; у карточки с
+/// нормой имя берётся буквально: это может быть запись справочника.
+String? cardDustTypeName(ProductCard c) =>
+    c.dustNorm == null && c.dustType == 'Ручной ввод' ? null : c.dustType;
+
+/// Условия открываемой из «Базы» карточки — в шину (main.dart): числа
+/// пакетом ([ParamBus.updateAll] очищает шину), затем материал, режим,
+/// среда и тип пыли. Карточка без выбранного типа тип не отправляет:
+/// «Ручной ввод» у неё — метка, а в справочнике это имя настоящей
+/// записи (1.0), и первое же событие шины переключило бы на неё
+/// карточку с запасной нормой (#164). Так же поступает [_applyCard].
+void publishCardToBus(ParamBus bus, ProductCard c, Object source) {
+  bus.updateAll(cardValuesForOpen(c), source);
+  bus.update('material', c.material.name, source);
+  bus.update('workMode', c.workMode, source);
+  bus.update('aggressive', c.aggressive, source);
+  final dust = cardDustTypeName(c);
+  if (dust != null) bus.update('dustType', dust, source);
+}
+
 class ModeScreen extends StatefulWidget {
   final ModeDef mode;
   final ParamBus bus;
@@ -215,7 +236,7 @@ class _ModeScreenState extends State<ModeScreen>
       _setMaterialSnapshot(card.material);
       _materialTApplied = card.material.t;
       _workMode = card.workMode;
-      _dustTypeName = _cardDustTypeName(card);
+      _dustTypeName = cardDustTypeName(card);
       _cardDustNorm = card.dustNorm;
       _aggressive = card.aggressive;
       _constructionCOverride = card.constructionC;
@@ -399,12 +420,6 @@ class _ModeScreenState extends State<ModeScreen>
   /// и метка берутся отсюда вместе (#89). null — запасная норма.
   DustNormSnapshot? get _dustNorm =>
       _cardDustNorm ?? _catalogDust(_dustTypeName)?.normSnapshot();
-
-  /// Тип пыли карточки на экране. «Ручной ввод» в карточке без нормы —
-  /// метка «тип не выбран» (запасная норма); у карточки с нормой имя
-  /// берётся буквально: это может быть запись справочника (#164).
-  static String? _cardDustTypeName(ProductCard c) =>
-      c.dustNorm == null && c.dustType == 'Ручной ввод' ? null : c.dustType;
 
   /// Смена типа пыли (выбор в списке, шина). У открытой карточки норма
   /// нового типа берётся из справочника в момент выбора — как выбор
@@ -757,7 +772,7 @@ class _ModeScreenState extends State<ModeScreen>
         if (ctrl != null) ctrl.text = _toText(e.value);
       }
       _workMode = c.workMode;
-      _dustTypeName = _cardDustTypeName(c);
+      _dustTypeName = cardDustTypeName(c);
       _cardDustNorm = c.dustNorm;
       _aggressive = c.aggressive;
       _constructionCOverride = c.constructionC;
