@@ -412,7 +412,9 @@ class _ModeScreenState extends State<ModeScreen>
   }
 
   /// Запись справочника пыли по имени типа (null — нет справочника,
-  /// тип не выбран или не найден).
+  /// тип не выбран или не найден). Ищет среди ВИДИМЫХ записей: скрытая
+  /// заводская для экрана — «нет в справочнике» (#171). Одно правило для
+  /// нормы, значения списка и предупреждения.
   DustType? _catalogDust(String? name) =>
       widget.dust == null ? null : findDustType(widget.dust!.items, name);
 
@@ -1727,8 +1729,10 @@ class _ModeScreenState extends State<ModeScreen>
         const SizedBox(height: 10),
         DropdownButtonFormField<String>(
           // Смена ключа обновляет initialValue при смене/удалении типа пыли.
-          key: ValueKey(widget.dust?.find(_dustTypeName ?? '')?.name),
-          initialValue: widget.dust?.find(_dustTypeName ?? '')?.name,
+          // Значение — из тех же видимых записей, что и пункты: скрытая
+          // запись дала бы значение вне списка и assertion (#171).
+          key: ValueKey(_catalogDust(_dustTypeName)?.name),
+          initialValue: _catalogDust(_dustTypeName)?.name,
           decoration: const InputDecoration(labelText: 'Тип пыли'),
           hint: const Text('Выбрать из справочника'),
           items: [
@@ -1837,7 +1841,7 @@ class _ModeScreenState extends State<ModeScreen>
             if (widget.dust != null &&
                 _dustTypeName != null &&
                 (_cardDustNorm != null || _dustTypeName != 'Ручной ввод') &&
-                widget.dust?.find(_dustTypeName!) == null)
+                _catalogDust(_dustTypeName) == null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                 child: Text(
