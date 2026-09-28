@@ -589,9 +589,14 @@ class _DustEditScreenState extends State<DustEditScreen> {
       character: _character.text.trim().isEmpty ? '—' : _character.text.trim(),
       vNorm: double.tryParse(_vNorm.text.trim().replaceAll(',', '.')) ?? 0,
       note: _note.text.trim().isEmpty ? null : _note.text.trim(),
-      provenance: src?.provenance ??
-          const mat.ProvenanceMark(mat.Provenance.provisional),
     );
+    // #166: правка и «создать на основе» — правило импорта (#159) по vNorm.
+    // null («не указано») при той же норме остаётся null: присваивание
+    // явное, умолчание конструктора его не перекрывает. Новая запись —
+    // умолчание конструктора provisional.
+    if (src != null) {
+      d.provenance = resolveDustProvenance(d, existing: src);
+    }
     final issues = validateDustType(
       d,
       nameTaken: (normalized) =>
