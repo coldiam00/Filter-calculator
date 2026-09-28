@@ -22,6 +22,7 @@ import 'ui/calc_screen.dart';
 import 'ui/dust_screen.dart';
 import 'ui/fields.dart';
 import 'ui/materials_screen.dart';
+import 'ui/mode_screen.dart' show publishCardToBus;
 import 'ui/settings_screen.dart';
 
 void main() {
@@ -152,13 +153,9 @@ class _HomeScreenState extends State<HomeScreen> {
     if (shape == null) return;
     final modeIndex = kModes.indexWhere((m) => m.shape == shape);
     if (modeIndex < 0) return;
-    final values = cardValuesForOpen(card);
-    _bus.updateAll(values, this);
-    _bus.update('material', card.material.name, this);
-    _bus.update('workMode', card.workMode, this);
-    _bus.update('aggressive', card.aggressive, this);
-    _bus.update('dustType', card.dustType, this);
-    _calcKey.currentState?.openFromCard(modeIndex, values, card.name);
+    publishCardToBus(_bus, card, this);
+    _calcKey.currentState
+        ?.openFromCard(modeIndex, cardValuesForOpen(card), card.name);
     setState(() => _index = 0);
   }
 

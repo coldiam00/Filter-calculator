@@ -69,6 +69,15 @@ class CatalogStore<T> extends ChangeNotifier {
   /// (runAsync ↔ fake-зона) цепочка deadlock'нулась бы.
   Future<void>? _saveChain;
 
+  /// Записей рабочего файла в очереди [_save], ещё не завершённых.
+  int _pendingSaves = 0;
+
+  /// Идёт запись рабочего файла (#164): false — очередь пуста, файл
+  /// закрыт и соответствует текущему состоянию. Только чтение; нужен
+  /// тестам, которые дожидаются записи, начатой экраном, не открывая
+  /// файл во время замены (на Windows открытый файл не заменить).
+  bool get isSaving => _pendingSaves > 0;
+
   /// Миграция рабочего файла при загрузке (#106): колбэк получает
   /// СЫРУЮ запись из файла и отвечает, не хватает ли ей полей новой
   /// версии (у карточек формата 1/2 нет id). Хотя бы одна «да» после
@@ -601,10 +610,13 @@ class CatalogStore<T> extends ChangeNotifier {
     // Содержимое снимается в момент выполнения (exportJson внутри
     // _saveNow), поэтому файл всегда соответствует ПОСЛЕДНЕМУ состоянию.
     final prev = _saveChain ?? Future.value();
+    _pendingSaves++;
     final result = prev.then((_) => _saveNow());
     // Цепочка продолжается даже после отказа одного сохранения;
     // сама ошибка уходит вызывающему через [result] — не проглатывается.
-    _saveChain = result.then((_) {}, onError: (_) {});
+    _saveChain = result
+        .then((_) {}, onError: (_) {})
+        .whenComplete(() => _pendingSaves--);
     return result;
   }
 

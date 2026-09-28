@@ -22,6 +22,28 @@ import 'fields.dart';
 import 'results_view.dart';
 import 'size_photo_viewer.dart';
 
+/// Тип пыли карточки на экране (#164). «Ручной ввод» в карточке без
+/// нормы — метка «тип не выбран» (запасная норма), null; у карточки с
+/// нормой имя берётся буквально: это может быть запись справочника.
+String? cardDustTypeName(ProductCard c) =>
+    c.dustNorm == null && c.dustType == 'Ручной ввод' ? null : c.dustType;
+
+/// Условия открываемой из «Базы» карточки — в шину (main.dart): числа
+/// пакетом ([ParamBus.updateAll] очищает шину), затем материал, режим,
+/// среда и тип пыли. Карточка без выбранного типа тип не отправляет:
+/// «Ручной ввод» у неё — метка, а в справочнике это имя настоящей
+/// записи (1.0), и первое же событие шины переключило бы на неё
+/// карточку с запасной нормой (#164). Так же поступает открытие
+/// карточки внутри экрана.
+void publishCardToBus(ParamBus bus, ProductCard c, Object source) {
+  bus.updateAll(cardValuesForOpen(c), source);
+  bus.update('material', c.material.name, source);
+  bus.update('workMode', c.workMode, source);
+  bus.update('aggressive', c.aggressive, source);
+  final dust = cardDustTypeName(c);
+  if (dust != null) bus.update('dustType', dust, source);
+}
+
 /// Экран одного режима расчёта: сворачиваемые секции полей + живой
 /// результат (UI ввода 2.0, #28).
 class ModeScreen extends StatefulWidget {
@@ -114,6 +136,12 @@ class _ModeScreenState extends State<ModeScreen>
   /// Условия задачи (#28) — синхронизируются через шину.
   WorkMode _workMode = WorkMode.pulse;
   String? _dustTypeName;
+
+  /// Норма по пыли открытой карточки с меткой (#164): расчёт и отчёт
+  /// идут по ней, правка справочника их не меняет. null — нет открытой
+  /// карточки или у неё нормы нет (прежний формат, запасная норма):
+  /// тогда норма живая, из справочника по [_dustTypeName].
+  DustNormSnapshot? _cardDustNorm;
   String? _materialName;
   MaterialSnapshot? _materialSnapshot;
   bool _materialIsDemo = false;
@@ -209,7 +237,8 @@ class _ModeScreenState extends State<ModeScreen>
       _setMaterialSnapshot(card.material);
       _materialTApplied = card.material.t;
       _workMode = card.workMode;
-      _dustTypeName = card.dustType == 'Ручной ввод' ? null : card.dustType;
+      _dustTypeName = cardDustTypeName(card);
+      _cardDustNorm = card.dustNorm;
       _aggressive = card.aggressive;
       _constructionCOverride = card.constructionC;
     }
@@ -239,7 +268,8 @@ class _ModeScreenState extends State<ModeScreen>
   void _onCatalogChanged() {
     // Открытая карточка владеет снимком, даже если её удалили из базы.
     if (_selectedCardName != null) {
-      // Норма пыли не входит в снимок и остаётся живой.
+      // Норма пыли карточки — своя (#164); у карточки без нормы она
+      // живая, по имени типа, как раньше.
       _recalc();
       return;
     }
@@ -345,7 +375,7 @@ class _ModeScreenState extends State<ModeScreen>
       final wm = widget.bus.get('workMode') as WorkMode?;
       if (wm != null) _workMode = wm;
       final dust = widget.bus.get('dustType') as String?;
-      if (dust != null) _dustTypeName = dust;
+      if (dust != null && dust != _dustTypeName) _setDustType(dust);
       final agg = widget.bus.get('aggressive') as bool?;
       if (agg != null) _aggressive = agg;
       final mat = widget.bus.get('material') as String?;
@@ -379,6 +409,27 @@ class _ModeScreenState extends State<ModeScreen>
     final name = _materialName;
     if (name == null) return null;
     return widget.materials?.find(name);
+  }
+
+  /// Запись справочника пыли по имени типа (null — нет справочника,
+  /// тип не выбран или не найден).
+  DustType? _catalogDust(String? name) =>
+      widget.dust == null ? null : findDustType(widget.dust!.items, name);
+
+  /// Норма по пыли, которой считает экран, с меткой (#164): записанная
+  /// в открытой карточке, иначе — из справочника по имени типа. Число
+  /// и метка берутся отсюда вместе (#89). null — запасная норма.
+  DustNormSnapshot? get _dustNorm =>
+      _cardDustNorm ?? _catalogDust(_dustTypeName)?.normSnapshot();
+
+  /// Смена типа пыли (выбор в списке, шина). У открытой карточки норма
+  /// нового типа берётся из справочника в момент выбора — как выбор
+  /// материала; без карточки норма живая.
+  void _setDustType(String? name) {
+    _dustTypeName = name;
+    _cardDustNorm = _selectedCardName == null
+        ? null
+        : _catalogDust(name)?.normSnapshot();
   }
 
   /// Происхождение фиксируется вместе со снимком, а не по живому имени.
@@ -430,11 +481,11 @@ class _ModeScreenState extends State<ModeScreen>
         material: _materialSnapshot,
         workMode: _workMode,
         // Норма по пыли — только в импульсном режиме; в статическом null.
+        // Запасная норма — как раньше: явно при справочнике, null без него.
         dustNorm: effectiveDustNorm(
             _workMode,
-            widget.dust == null
-                ? null
-                : dustNormOr(widget.dust!.items, _dustTypeName)),
+            _dustNorm?.vNorm ??
+                (widget.dust == null ? null : kDustNormFallback)),
         aggressive: _aggressive,
       );
 
@@ -581,6 +632,8 @@ class _ModeScreenState extends State<ModeScreen>
     if (!mounted) return;
     setState(() {
       _selectedCardName = card.name;
+      // Карточка открыта — дальше считает записанной нормой (#164).
+      _cardDustNorm = card.dustNorm;
       _draftPhotos = []; // черновик закреплён за карточкой
     });
     if (mounted) {
@@ -612,11 +665,9 @@ class _ModeScreenState extends State<ModeScreen>
       material: _materialSnapshot,
       demoMaterial: _materialIsDemo,
       thicknessManual: _materialModified,
-      // Метка нормы — из той же записи живого справочника, из которой
-      // _buildInputs берёт саму норму (#89; снимок нормы — #164).
-      dustNormProvenance: widget.dust == null
-          ? null
-          : findDustType(widget.dust!.items, _dustTypeName)?.provenance,
+      // Метка нормы — оттуда же, откуда _buildInputs берёт саму норму:
+      // из карточки или из справочника (#89, #164).
+      dustNormProvenance: _dustNorm?.provenance,
       dustTypeName: _dustTypeName,
       workMode: _workMode,
       dpAllowed: _values['dpAllowed'],
@@ -722,7 +773,8 @@ class _ModeScreenState extends State<ModeScreen>
         if (ctrl != null) ctrl.text = _toText(e.value);
       }
       _workMode = c.workMode;
-      _dustTypeName = c.dustType == 'Ручной ввод' ? null : c.dustType;
+      _dustTypeName = cardDustTypeName(c);
+      _cardDustNorm = c.dustNorm;
       _aggressive = c.aggressive;
       _constructionCOverride = c.constructionC;
       _materialName = c.material.name;
@@ -766,6 +818,8 @@ class _ModeScreenState extends State<ModeScreen>
       values: _values,
       material: _materialSnapshot ?? kFactoryM704Snapshot,
       dustType: _dustTypeName ?? 'Ручной ввод',
+      // Ровно та норма, которой считает экран; запасная — без ключа.
+      dustNorm: _dustNorm,
       workMode: _workMode,
       dpAllowed: _values['dpAllowed'] ?? kDefaultDpAllowed,
       gasTemperature: _values['gasTemperature'],
@@ -897,7 +951,10 @@ class _ModeScreenState extends State<ModeScreen>
       return;
     }
     if (!mounted) return; // #104: пересоздание экрана во время записи
-    setState(() => _draftPhotos = []); // черновик закреплён за карточкой
+    setState(() {
+      _cardDustNorm = card.dustNorm; // записанная норма — норма карточки
+      _draftPhotos = []; // черновик закреплён за карточкой
+    });
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -944,7 +1001,11 @@ class _ModeScreenState extends State<ModeScreen>
     // Файлы фото удаляются вместе с карточкой (#61).
     await widget.sizePhotos?.deleteAll(c.photos);
     if (!mounted) return; // #104: пересоздание экрана во время записи
-    setState(() => _selectedCardName = null);
+    setState(() {
+      _selectedCardName = null;
+      _cardDustNorm = null; // карточки нет — норма живая (#164)
+    });
+    _recalc();
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -987,6 +1048,7 @@ class _ModeScreenState extends State<ModeScreen>
       _controllers['gasTemperature']?.text = '';
       _workMode = WorkMode.pulse;
       _dustTypeName = null;
+      _cardDustNorm = null;
       _materialName = null;
       _setMaterialSnapshot(null);
       _materialTApplied = null;
@@ -1594,6 +1656,45 @@ class _ModeScreenState extends State<ModeScreen>
     );
   }
 
+  /// Норма по пыли открытой карточки расходится со справочником (#164):
+  /// только в импульсном режиме — в статическом норма ни на что не влияет.
+  /// Тип пропал из справочника — отдельный текст под условиями.
+  Widget _dustNormNotice() {
+    final card = _cardDustNorm;
+    final catalog = _catalogDust(_dustTypeName)?.normSnapshot();
+    if (_selectedCardName == null ||
+        card == null ||
+        catalog == null ||
+        _workMode != WorkMode.pulse ||
+        catalog == card) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            catalog.vNorm != card.vNorm
+                ? 'Норма по пыли в карточке ${card.vNorm} м/мин, в справочнике '
+                    '${catalog.vNorm} м/мин. Расчёт по норме карточки.'
+                : 'Метка нормы по пыли отличается от справочника. '
+                    'Расчёт по данным карточки.',
+            style: TextStyle(color: statusWarnColor(context)),
+          ),
+          TextButton(
+            key: const ValueKey('dustNormUpdate'),
+            onPressed: () {
+              _cardDustNorm = catalog;
+              _recalc();
+            },
+            child: const Text('Обновить из справочника'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _conditionsSection() {
     final pulse = _workMode == WorkMode.pulse;
     final summary = '${pulse ? 'Импульсная' : 'Статический'} · '
@@ -1639,7 +1740,7 @@ class _ModeScreenState extends State<ModeScreen>
               ? null
               : (name) {
                   if (name == null) return;
-                  setState(() => _dustTypeName = name);
+                  setState(() => _setDustType(name));
                   widget.bus.update('dustType', name, this);
                   _recalc();
                 },
@@ -1732,15 +1833,16 @@ class _ModeScreenState extends State<ModeScreen>
               _materialSection(),
             _materialNotice(),
             _conditionsSection(),
+            _dustNormNotice(),
             if (widget.dust != null &&
                 _dustTypeName != null &&
-                _dustTypeName != 'Ручной ввод' &&
+                (_cardDustNorm != null || _dustTypeName != 'Ручной ввод') &&
                 widget.dust?.find(_dustTypeName!) == null)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
                 child: Text(
                   'Типа пыли «$_dustTypeName» нет в справочнике. '
-                  '${_workMode == WorkMode.pulse ? 'Используется запасная норма $kDustNormFallback м/мин.' : 'В статическом режиме норма по пыли не применяется.'}',
+                  '${_workMode != WorkMode.pulse ? 'В статическом режиме норма по пыли не применяется.' : _cardDustNorm != null ? 'Расчёт по норме карточки ${_cardDustNorm!.vNorm} м/мин.' : 'Используется запасная норма $kDustNormFallback м/мин.'}',
                   style: TextStyle(color: statusWarnColor(context)),
                 ),
               ),
