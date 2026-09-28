@@ -22,8 +22,6 @@ import 'fields.dart';
 import 'results_view.dart';
 import 'size_photo_viewer.dart';
 
-/// Экран одного режима расчёта: сворачиваемые секции полей + живой
-/// результат (UI ввода 2.0, #28).
 /// Тип пыли карточки на экране (#164). «Ручной ввод» в карточке без
 /// нормы — метка «тип не выбран» (запасная норма), null; у карточки с
 /// нормой имя берётся буквально: это может быть запись справочника.
@@ -35,7 +33,8 @@ String? cardDustTypeName(ProductCard c) =>
 /// среда и тип пыли. Карточка без выбранного типа тип не отправляет:
 /// «Ручной ввод» у неё — метка, а в справочнике это имя настоящей
 /// записи (1.0), и первое же событие шины переключило бы на неё
-/// карточку с запасной нормой (#164). Так же поступает [_applyCard].
+/// карточку с запасной нормой (#164). Так же поступает открытие
+/// карточки внутри экрана.
 void publishCardToBus(ParamBus bus, ProductCard c, Object source) {
   bus.updateAll(cardValuesForOpen(c), source);
   bus.update('material', c.material.name, source);
@@ -45,6 +44,8 @@ void publishCardToBus(ParamBus bus, ProductCard c, Object source) {
   if (dust != null) bus.update('dustType', dust, source);
 }
 
+/// Экран одного режима расчёта: сворачиваемые секции полей + живой
+/// результат (UI ввода 2.0, #28).
 class ModeScreen extends StatefulWidget {
   final ModeDef mode;
   final ParamBus bus;

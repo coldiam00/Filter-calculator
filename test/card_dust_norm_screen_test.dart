@@ -167,24 +167,24 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  /// Дождаться, пока запись базы карточек, начатая экраном, дойдёт до
-  /// диска целиком ([done] — по содержимому файла, временного файла
-  /// нет). Экран пишет в UI-колбэке, то есть в fake-зоне теста: шаги
-  /// атомарной записи продвигаются только чередованием реальной зоны и
-  /// pump. Недописанная запись держит файл открытым, и на Windows
-  /// уборка каталога в tearDown падает.
+  /// Дождаться конца записи базы карточек, начатой экраном, и проверить
+  /// файл ([done] — по его содержимому). Экран пишет в UI-колбэке, то
+  /// есть в fake-зоне теста: шаги атомарной записи продвигаются только
+  /// чередованием реальной зоны и pump. Недописанная запись держит файл
+  /// открытым, и на Windows падает уборка каталога в tearDown. Пока
+  /// запись идёт, файл не открываем: на Windows его в этот момент
+  /// заменяют (delete + rename), и чтение упало бы на занятом файле —
+  /// ждём по очереди записи хранилища.
   Future<void> waitCardsOnDisk(
       WidgetTester tester, bool Function(String json) done) async {
-    final file = File('${dir.path}/cards.json');
-    final tmp = File('${file.path}.tmp');
-    bool written() =>
-        file.existsSync() && !tmp.existsSync() && done(file.readAsStringSync());
-    for (var i = 0; i < 200 && !written(); i++) {
+    for (var i = 0; i < 200 && cards.isSaving; i++) {
       await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 10)));
       await tester.pump();
     }
-    expect(written(), isTrue, reason: 'запись базы карточек не завершилась');
+    expect(cards.isSaving, isFalse,
+        reason: 'запись базы карточек не завершилась');
+    expect(done(File('${dir.path}/cards.json').readAsStringSync()), isTrue);
     await tester.pumpAndSettle();
   }
 
