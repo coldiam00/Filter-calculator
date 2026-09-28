@@ -371,6 +371,7 @@ Future<CardImportReport> mergeCardExchange({
           values: incoming.values,
           material: incoming.material,
           dustType: incoming.dustType,
+          dustNorm: incoming.dustNorm,
           workMode: incoming.workMode,
           dpAllowed: incoming.dpAllowed,
           gasTemperature: incoming.gasTemperature,

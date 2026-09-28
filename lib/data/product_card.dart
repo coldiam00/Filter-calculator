@@ -10,6 +10,7 @@ import 'dart:math' as math;
 
 import '../engine/calculator.dart'
     show FilterShape, WorkMode, kDefaultConstructionC, kDefaultDpAllowed;
+import 'dust.dart' show DustNormSnapshot;
 import 'material.dart';
 
 /// Генератор идентификаторов карточек (#106): модульный, чтобы две
@@ -57,6 +58,7 @@ class ProductCard {
     'formatVersion', 'name', 'modeIndex', 'shape', 'entry', 'values',
     'material', 'dustType', 'workMode', 'dpAllowed', 'gasTemperature',
     'aggressive', 'constructionC', 'photos', 'comment', 'createdAt', 'id',
+    'dustNorm',
   };
 
   /// Название («ФВ-450 / завод «Север») — ключ, уникально.
@@ -115,6 +117,12 @@ class ProductCard {
   /// Тип пыли (имя из справочника); «Ручной ввод» — без нормы.
   final String dustType;
 
+  /// Норма скорости по пыли, которой считал экран, с меткой (#164).
+  /// null — нормы в карточке нет: карточка прежнего формата (норма из
+  /// справочника по [dustType]) или расчёт шёл по запасной норме.
+  /// Ключ необязательный, formatVersion не поднимается (как #89).
+  final DustNormSnapshot? dustNorm;
+
   /// Режим работы: импульсный / статический.
   final WorkMode workMode;
 
@@ -146,6 +154,7 @@ class ProductCard {
     String? entry,
     this.material = kFactoryM704Snapshot,
     this.dustType = 'Ручной ввод',
+    this.dustNorm,
     this.workMode = WorkMode.pulse,
     this.dpAllowed = kDefaultDpAllowed,
     this.gasTemperature,
@@ -175,6 +184,7 @@ class ProductCard {
     String? entry,
     MaterialSnapshot? material,
     String? dustType,
+    DustNormSnapshot? dustNorm,
     WorkMode? workMode,
     double? dpAllowed,
     double? gasTemperature,
@@ -192,6 +202,7 @@ class ProductCard {
         entry: entry ?? this.entry,
         material: material ?? this.material,
         dustType: dustType ?? this.dustType,
+        dustNorm: dustNorm ?? this.dustNorm,
         workMode: workMode ?? this.workMode,
         dpAllowed: dpAllowed ?? this.dpAllowed,
         gasTemperature: gasTemperature ?? this.gasTemperature,
@@ -222,6 +233,7 @@ class ProductCard {
             ? MaterialSnapshot.fromJson(j['material'] as Map<String, dynamic>)
             : kFactoryM704Snapshot,
         dustType: j['dustType'] as String? ?? 'Ручной ввод',
+        dustNorm: DustNormSnapshot.tryFromJson(j['dustNorm']),
         workMode: (j['workMode'] as String?) == 'static'
             ? WorkMode.static_
             : WorkMode.pulse,
@@ -255,6 +267,9 @@ class ProductCard {
         'values': values,
         'material': material.toJson(),
         'dustType': dustType,
+        // Нет нормы — нет ключа: карточка прежнего формата его не
+        // приобретает (#164).
+        if (dustNorm != null) 'dustNorm': dustNorm!.toJson(),
         'workMode': workMode == WorkMode.static_ ? 'static' : 'pulse',
         'dpAllowed': dpAllowed,
         'gasTemperature': gasTemperature,
