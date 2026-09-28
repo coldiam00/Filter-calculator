@@ -778,8 +778,16 @@ class _MaterialEditScreenState extends State<MaterialEditScreen> {
       process: _process.text.trim(),
       hMax: _parse(_hMax.text),
       note: _note.text.trim().isEmpty ? null : _note.text.trim(),
-      provenance: src?.provenance,
     );
+    // #166: правка и «создать на основе» — правило импорта (#159):
+    // изменённое поле → provisional, неизменённое → прежняя метка (или её
+    // отсутствие). База — запись, с которой открыта форма, не поиск по
+    // имени: имя в форме редактируется. Новая запись (src == null) —
+    // умолчание конструктора, все поля provisional: для неё правило
+    // файла дало бы «не указано» и выключило бы предупреждение #89.
+    if (src != null) {
+      m.provenance = mat.resolveMaterialProvenance(m, existing: src);
+    }
     final issues = mat.validateMaterial(
       m,
       nameTaken: (normalized) =>
