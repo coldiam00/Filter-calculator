@@ -58,6 +58,51 @@ class DustType {
       };
 
   DustType copy() => DustType.fromJson(toJson());
+
+  /// Норма с меткой — то, что уезжает в карточку (#164).
+  DustNormSnapshot normSnapshot() =>
+      DustNormSnapshot(vNorm: vNorm, provenance: provenance);
+}
+
+/// Норма скорости по пыли, записанная в карточку (#164): число, которым
+/// считал экран, и его метка — «метка оттуда же, откуда число» (#89).
+/// Метка null — «не указано» (#159). Запасной нормы здесь не бывает:
+/// у карточки, считавшей по запасной, нормы нет вовсе.
+class DustNormSnapshot {
+  final double vNorm;
+  final ProvenanceMark? provenance;
+
+  const DustNormSnapshot({required this.vNorm, this.provenance});
+
+  /// null — значение не разбирается как норма (не объект, нет числа
+  /// vNorm): карточка читается как без нормы, чтение базы не падает
+  /// (#87, #106).
+  static DustNormSnapshot? tryFromJson(Object? json) {
+    if (json is! Map<String, dynamic>) return null;
+    final v = json['vNorm'];
+    if (v is! num) return null;
+    final p = json['provenance'];
+    return DustNormSnapshot(
+      vNorm: v.toDouble(),
+      provenance: p is String || p is Map<String, dynamic>
+          ? ProvenanceMark.fromJson(p)
+          : null,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'vNorm': vNorm,
+        'provenance': provenance?.toJson(),
+      };
+
+  @override
+  bool operator ==(Object other) =>
+      other is DustNormSnapshot &&
+      other.vNorm == vNorm &&
+      other.provenance == provenance;
+
+  @override
+  int get hashCode => Object.hash(vNorm, provenance);
 }
 
 /// Запись типа пыли [name] — та самая, из которой [dustNormOr] берёт
