@@ -9,6 +9,7 @@ import 'dart:io';
 import 'package:filter_calculator/engine/calculator.dart';
 import 'package:filter_calculator/main.dart';
 import 'package:filter_calculator/theme.dart';
+import 'package:filter_calculator/ui/calc_screen.dart';
 import 'package:filter_calculator/ui/about_screen.dart';
 import 'package:filter_calculator/ui/fields.dart';
 import 'package:filter_calculator/ui/legend.dart';
@@ -44,18 +45,60 @@ void main() {
 
   final sectionTitles = [for (final s in buildLegend()) s.title];
 
-  /// Развернуть все разделы легенды по очереди.
-  /// Развернуть все разделы легенды по очереди: список ленивый, до
-  /// раздела прокручиваем, пока он не построится.
-  Future<void> expandAll(WidgetTester tester) async {
-    for (final title in sectionTitles) {
-      final tile = find.text(title);
-      await tester.scrollUntilVisible(tile, 200,
-          scrollable: find.byType(Scrollable).first);
+  /// Первый текст раздела [section] под заголовком: по нему видно, что
+  /// раздел действительно раскрылся (свёрнутый ExpansionTile детей не
+  /// строит).
+  String firstLine(LegendSection section) => section.articles.isNotEmpty
+      ? section.articles.first.title
+      : '• ${section.notes.first}';
+
+  /// Раскрыть раздел: до заголовка — прокрутка (список ленивый), затем
+  /// ensureVisible, чтобы нажатие попало в экран, и проверка, что
+  /// раздел раскрылся.
+  Future<void> expandSection(WidgetTester tester, LegendSection section,
+      {bool settle = true}) async {
+    final tile = find.text(section.title);
+    await tester.scrollUntilVisible(tile, 200,
+        scrollable: find.byType(Scrollable).first);
+    await tester.ensureVisible(tile);
+    if (settle) {
       await tester.pumpAndSettle();
-      await tester.tap(tile);
-      await tester.pumpAndSettle();
+    } else {
+      await tester.pump(const Duration(milliseconds: 500));
     }
+    final first = find.text(firstLine(section), skipOffstage: false);
+    expect(first, findsNothing, reason: '«${section.title}» ещё свёрнут');
+    await tester.tap(tile);
+    if (settle) {
+      await tester.pumpAndSettle();
+    } else {
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+    expect(first, findsOneWidget,
+        reason: 'нажатие не раскрыло «${section.title}»');
+  }
+
+  /// Развернуть все разделы легенды по очереди.
+  Future<void> expandAll(WidgetTester tester) async {
+    for (final section in buildLegend()) {
+      await expandSection(tester, section);
+    }
+  }
+
+  /// Дождаться, пока приложение закончит загрузку и первые записи
+  /// справочников и базы (#164, isSaving): иначе на Windows файл занят
+  /// к уборке каталога. Файлы при этом не открываем.
+  Future<void> waitAppIdle(WidgetTester tester) async {
+    final calc =
+        tester.widget<CalcScreen>(find.byType(CalcScreen, skipOffstage: false));
+    final stores = [calc.materials!, calc.dust!, calc.cards!];
+    bool idle() => stores.every((s) => s.isLoaded && !s.isSaving);
+    for (var i = 0; i < 300 && !idle(); i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pump();
+    }
+    expect(idle(), isTrue, reason: 'приложение не закончило запись файлов');
   }
 
   Future<void> pumpAbout(WidgetTester tester,
@@ -77,10 +120,9 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(const FilterCalculatorApp());
-    // Справочники и база грузятся с диска (реальная зона); индикатор
-    // загрузки крутится, поэтому кадры — фиксированным pump, не settle.
-    await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 500)));
+    // Справочники и база грузятся и пишутся на диск (реальная зона);
+    // индикатор загрузки крутится, поэтому кадры — фиксированным pump.
+    await waitAppIdle(tester);
     await tester.pump(const Duration(seconds: 1));
 
     await tester.tap(find.byTooltip('О калькуляторе'));
@@ -96,11 +138,12 @@ void main() {
     final dOut = kModes.first.fields.firstWhere((f) => f.key == 'dOut');
     final title = '${dOut.label} · ${dOut.unit}';
     expect(find.text(title), findsNothing, reason: 'раздел свёрнут');
-    await tester.tap(find.text('Что вы вводите — геометрия'));
-    await tester.pump(const Duration(seconds: 1));
+    await expandSection(tester, buildLegend().first, settle: false);
     expect(find.text(title), findsOneWidget);
     expect(find.text('Наружный диаметр пакета гофр, замер.'), findsOneWidget);
     expect(tester.takeException(), isNull);
+    // До уборки каталога — ни одной незаконченной записи.
+    await waitAppIdle(tester);
   });
 
   testWidgets('на экране нет «Что нового в 2.0» и прежних разделов',
@@ -129,11 +172,7 @@ void main() {
     // Список ленивый: статьи раздела проверяются сразу после его
     // раскрытия, пока они построены.
     for (final section in buildLegend()) {
-      final tile = find.text(section.title);
-      await tester.scrollUntilVisible(tile, 200,
-          scrollable: find.byType(Scrollable).first);
-      await tester.tap(tile);
-      await tester.pumpAndSettle();
+      await expandSection(tester, section);
       for (final a in section.articles.where((a) => a.fieldKey != null)) {
         final title = fieldArticleTitle(a.fieldKey!);
         await tester.scrollUntilVisible(find.text(title), 200,
