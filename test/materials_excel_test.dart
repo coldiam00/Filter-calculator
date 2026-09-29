@@ -410,6 +410,7 @@ void main() {
       expect(header, [
         ...kMaterialExcelHeaders,
         ...kMaterialExcelProvenanceHeaders.values,
+        kMaterialExcelEfficiencyMinHeader,
       ]);
     });
 

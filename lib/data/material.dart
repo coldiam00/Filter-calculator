@@ -156,6 +156,11 @@ class FilterMaterial {
   /// Эффективность, % (I) — СТРОКА, справочно.
   String efficiency;
 
+  /// Эффективность — нижняя граница, % (#160): число рядом с текстовым
+  /// [efficiency] для отбора и сравнения. null — не указано. Текст не
+  /// разбирается в число («H13», «≥ 99,5»). В снимок и расчёт не входит.
+  double? efficiencyMin;
+
   /// Класс очистки (J) — справочно.
   String cleanClass;
 
@@ -183,6 +188,7 @@ class FilterMaterial {
     this.tMax,
     this.minParticle = '—',
     this.efficiency = '—',
+    this.efficiencyMin,
     this.cleanClass = '—',
     this.chemResistant,
     this.process = '',
@@ -241,6 +247,7 @@ class FilterMaterial {
         // парсинг в double уронил бы загрузку.
         minParticle: j['minParticle'] as String,
         efficiency: j['efficiency'] as String,
+        efficiencyMin: (j['efficiencyMin'] as num?)?.toDouble(),
         cleanClass: j['cleanClass'] as String,
         chemResistant: j['chemResistant'] as bool?,
         process: j['process'] as String,
@@ -261,6 +268,9 @@ class FilterMaterial {
         'tMax': tMax,
         'minParticle': minParticle,
         'efficiency': efficiency,
+        // Только если задано: JSON записей без значения побайтно прежний —
+        // на нём держатся isModified и распознавание примеров (#116).
+        if (efficiencyMin != null) 'efficiencyMin': efficiencyMin,
         'cleanClass': cleanClass,
         'chemResistant': chemResistant,
         'process': process,
@@ -433,6 +443,7 @@ MaterialIssues validateMaterial(
     ('Воздухопроницаемость', m.perm),
     ('Рабочая температура', m.tMax),
     ('H_max', m.hMax),
+    ('Эффективность мин.', m.efficiencyMin),
   ]) {
     if (v != null && !v.isFinite) {
       errors.add('$label: нечисловое значение (NaN/бесконечность)');
@@ -452,6 +463,10 @@ MaterialIssues validateMaterial(
   }
   if (m.hMax != null && (m.hMax! < 0 || m.hMax! > 500)) {
     errors.add('H_max вне диапазона 0–500 мм');
+  }
+  if (m.efficiencyMin != null &&
+      (m.efficiencyMin! < 0 || m.efficiencyMin! > 100)) {
+    errors.add('Эффективность мин. вне диапазона 0–100 %');
   }
 
   if (m.t < 0.3 || m.t > 1.5) warnings.add('t = ${m.t} мм: $_softHint');
