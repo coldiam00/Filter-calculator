@@ -624,6 +624,11 @@ class ReportBuilder {
         CheckStatus.unknown => '—',
       };
 
+  /// Подписи строк результата — те же, что в сводке и PDF (#137):
+  /// легенда обязана объяснять каждую, тест ловит строку без статьи.
+  /// Только чтение; отчёт строится как прежде.
+  List<String> resultRowLabels() => [for (final r in _resultRows()) r.$1];
+
   List<(String, String)> _resultRows() {
     final r = result;
     String velocityStatus() => switch (r.velocityStatus) {
