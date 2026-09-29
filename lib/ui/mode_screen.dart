@@ -404,11 +404,22 @@ class _ModeScreenState extends State<ModeScreen>
     return map;
   }
 
-  /// Материал, выбранный в справочнике (null — не выбран/удалён).
-  FilterMaterial? get _selectedMaterial {
-    final name = _materialName;
-    if (name == null) return null;
-    return widget.materials?.find(name);
+  /// Материал, выбранный в справочнике (null — не выбран, удалён или
+  /// скрыт).
+  FilterMaterial? get _selectedMaterial => _catalogMaterial(_materialName);
+
+  /// Запись справочника материалов по имени среди ВИДИМЫХ записей — тех
+  /// же, из которых строится список (#173, как _catalogDust в #171).
+  /// Скрытая заводская для экрана — «нет в справочнике»: без карточки
+  /// она снята с выбора, как удалённая; у открытой карточки — «нет в
+  /// справочнике, расчёт по данным карточки». Одно правило для выбора,
+  /// списка, уведомления карточки и признака демо-материала.
+  FilterMaterial? _catalogMaterial(String? name) {
+    final materials = widget.materials;
+    if (name == null || materials == null || materials.isHidden(name)) {
+      return null;
+    }
+    return materials.find(name);
   }
 
   /// Запись справочника пыли по имени типа (null — нет справочника,
@@ -439,7 +450,7 @@ class _ModeScreenState extends State<ModeScreen>
   /// без записи в нём распознаём запасной заводской М704.
   void _setMaterialSnapshot(MaterialSnapshot? snapshot) {
     _materialSnapshot = snapshot;
-    final catalog = widget.materials?.find(snapshot?.name ?? '');
+    final catalog = _catalogMaterial(snapshot?.name);
     _materialIsDemo = snapshot != null &&
         (catalog == null
             ? snapshot == kFactoryM704Snapshot
