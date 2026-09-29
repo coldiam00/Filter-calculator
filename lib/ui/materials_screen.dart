@@ -610,6 +610,8 @@ class MaterialDetailScreen extends StatelessWidget {
         const Divider(),
         _infoRow('Мин. размер частиц, мкм', m.minParticle),
         _infoRow('Эффективность, %', m.efficiency),
+        if (m.efficiencyMin != null)
+          _infoRow('Эффективность мин., %', fnum(m.efficiencyMin)),
         _infoRow('Процесс применения', m.process),
         if (m.note != null) _infoRow('Примечание', m.note!),
         const SizedBox(height: 16),
@@ -718,6 +720,7 @@ class _MaterialEditScreenState extends State<MaterialEditScreen> {
   late final TextEditingController _tMax;
   late final TextEditingController _minParticle;
   late final TextEditingController _efficiency;
+  late final TextEditingController _efficiencyMin;
   late final TextEditingController _cleanClass;
   late final TextEditingController _process;
   late final TextEditingController _hMax;
@@ -741,6 +744,7 @@ class _MaterialEditScreenState extends State<MaterialEditScreen> {
     _tMax = TextEditingController(text: s(src?.tMax));
     _minParticle = TextEditingController(text: src?.minParticle ?? '');
     _efficiency = TextEditingController(text: src?.efficiency ?? '');
+    _efficiencyMin = TextEditingController(text: s(src?.efficiencyMin));
     _cleanClass = TextEditingController(text: src?.cleanClass ?? '');
     _process = TextEditingController(text: src?.process ?? '');
     _hMax = TextEditingController(text: s(src?.hMax));
@@ -752,7 +756,7 @@ class _MaterialEditScreenState extends State<MaterialEditScreen> {
   void dispose() {
     for (final c in [
       _name, _group, _density, _t, _perm, _tMax, _minParticle,
-      _efficiency, _cleanClass, _process, _hMax, _note,
+      _efficiency, _efficiencyMin, _cleanClass, _process, _hMax, _note,
     ]) {
       c.dispose();
     }
@@ -773,6 +777,7 @@ class _MaterialEditScreenState extends State<MaterialEditScreen> {
       tMax: _parse(_tMax.text),
       minParticle: mat.FilterMaterial.normalize(_minParticle.text),
       efficiency: mat.FilterMaterial.normalize(_efficiency.text),
+      efficiencyMin: _parse(_efficiencyMin.text),
       cleanClass: mat.FilterMaterial.normalize(_cleanClass.text),
       chemResistant: _chemResistant,
       process: _process.text.trim(),
@@ -847,6 +852,8 @@ class _MaterialEditScreenState extends State<MaterialEditScreen> {
         _field(_hMax, 'H_max гофры, мм (0–500, можно пусто)', number: true),
         _field(_minParticle, 'Мин. размер частиц (строка)'),
         _field(_efficiency, 'Эффективность, % (строка)'),
+        _field(_efficiencyMin, 'Эффективность мин., % (0–100, можно пусто)',
+            number: true),
         _field(_cleanClass, 'Класс очистки'),
         _field(_process, 'Процесс применения'),
         DropdownButtonFormField<bool?>(

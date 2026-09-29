@@ -66,6 +66,13 @@ const kMaterialExcelProvenanceHeaders = {
   'hMax': 'Достоверность: H_max',
 };
 
+/// Заголовок необязательной колонки «эффективность, нижняя граница»
+/// (#160). Как колонки меток: ищется по точному тексту после
+/// обязательных, порядок не важен. Колонки нет (файл прежнего формата,
+/// сторонний) — у записи справочника значение сохраняется, у новой —
+/// пусто; колонка есть и ячейка пуста — значение стёрто.
+const kMaterialExcelEfficiencyMinHeader = 'Эффективность мин., %';
+
 /// Имя листа в файле экспорта.
 const kMaterialExcelSheet = 'Материалы';
 
@@ -141,6 +148,7 @@ List<int> exportMaterialsExcel(List<FilterMaterial> items) {
   sheet.appendRow([
     for (final h in kMaterialExcelHeaders) TextCellValue(h),
     for (final h in kMaterialExcelProvenanceHeaders.values) TextCellValue(h),
+    TextCellValue(kMaterialExcelEfficiencyMinHeader),
   ]);
   for (final m in items) {
     sheet.appendRow([
@@ -163,6 +171,7 @@ List<int> exportMaterialsExcel(List<FilterMaterial> items) {
         m.provenance[f] == null
             ? null
             : TextCellValue(formatProvenanceText(m.provenance[f]!)),
+      m.efficiencyMin == null ? null : DoubleCellValue(m.efficiencyMin!),
     ]);
   }
   _appendHelpSheet(excel);
@@ -216,12 +225,20 @@ void _appendHelpSheet(Excel excel) {
     TextCellValue('Значение изменено относительно справочника — метка поля '
         'становится «предварительное значение», что бы ни стояло в колонке.')
   ]);
+  sheet.appendRow([
+    TextCellValue('Колонка «$kMaterialExcelEfficiencyMinHeader» необязательна: '
+        'нижняя граница эффективности числом, 0–100. Текст колонки '
+        '«Эффективность, %» в число не разбирается. Нет колонки в файле — '
+        'у материала из справочника значение сохраняется; пустая ячейка — '
+        'значение стирается.')
+  ]);
   sheet.appendRow([TextCellValue('')]);
   // Заголовки + одна заполненная строка-пример (все значения — в
   // допустимых диапазонах).
   sheet.appendRow([
     for (final h in kMaterialExcelHeaders) TextCellValue(h),
     for (final h in kMaterialExcelProvenanceHeaders.values) TextCellValue(h),
+    TextCellValue(kMaterialExcelEfficiencyMinHeader),
   ]);
   sheet.appendRow([
     TextCellValue('Пример полотна'),
@@ -245,6 +262,7 @@ void _appendHelpSheet(Excel excel) {
     null,
     TextCellValue('проверено на объекте, объект: «Гофровочное '
         'оборудование», дата: «19.08.2026»'),
+    null,
   ]);
 }
 
@@ -294,6 +312,15 @@ MaterialExcelPreview parseMaterialsExcel(
     }
     if (at.isNotEmpty) markColumns[e.key] = at.single;
   }
+  final effMinAt = [
+    for (var i = kMaterialExcelHeaders.length; i < header.length; i++)
+      if (header[i] == kMaterialExcelEfficiencyMinHeader) i,
+  ];
+  if (effMinAt.length > 1) {
+    throw FormatException('Колонка «$kMaterialExcelEfficiencyMinHeader» '
+        'встречается ${effMinAt.length} раза — неясно, какую читать');
+  }
+  final effMinColumn = effMinAt.isEmpty ? null : effMinAt.single;
 
   final items = <FilterMaterial>[];
   final errors = <MaterialRowError>[];
@@ -307,6 +334,7 @@ MaterialExcelPreview parseMaterialsExcel(
     if ([
       ...List.generate(kMaterialExcelHeaders.length, cell),
       for (final i in markColumns.values) cell(i),
+      if (effMinColumn != null) cell(effMinColumn),
     ].every((s) => s.isEmpty)) {
       continue;
     }
@@ -335,6 +363,9 @@ MaterialExcelPreview parseMaterialsExcel(
     final perm = num(4, 'Проницаемость', required: true);
     final tMax = num(5, 'Рабочая температура', required: false);
     final hMax = num(11, 'H_max', required: false);
+    final efficiencyMin = effMinColumn == null
+        ? null
+        : num(effMinColumn, 'Эффективность мин.', required: false);
 
     bool? chem;
     final chemRaw = cell(9).trim();
@@ -377,6 +408,11 @@ MaterialExcelPreview parseMaterialsExcel(
         process: cell(10).trim(),
         hMax: hMax,
         note: cell(12).trim().isEmpty ? null : cell(12).trim(),
+        // Колонки нет — значение записи справочника (до применения), у
+        // новой — пусто; колонка есть — ровно её значение, пусто = стёрто.
+        efficiencyMin: effMinColumn == null
+            ? catalog.find(name)?.efficiencyMin
+            : efficiencyMin,
         provenance: const {},
       );
       // Метки — здесь, при разборе, против записи справочника ДО
