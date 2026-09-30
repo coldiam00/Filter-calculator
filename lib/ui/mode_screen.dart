@@ -1708,6 +1708,13 @@ class _ModeScreenState extends State<ModeScreen>
     );
   }
 
+  /// Пункты списка «Режим работы» — один источник для items и
+  /// selectedItemBuilder (#182).
+  static const _workModeLabels = [
+    (WorkMode.pulse, 'Импульсная продувка'),
+    (WorkMode.static_, 'Статический (без продувки)'),
+  ];
+
   Widget _conditionsSection() {
     final pulse = _workMode == WorkMode.pulse;
     final summary = '${pulse ? 'Импульсная' : 'Статический'} · '
@@ -1722,13 +1729,18 @@ class _ModeScreenState extends State<ModeScreen>
       children: [
         DropdownButtonFormField<WorkMode>(
           initialValue: _workMode,
+          // #182: без isExpanded список берёт ширину самого широкого пункта
+          // и на 320 px переполняется (как материал, #56).
+          isExpanded: true,
           decoration: const InputDecoration(labelText: 'Режим работы'),
-          items: const [
-            DropdownMenuItem(
-                value: WorkMode.pulse, child: Text('Импульсная продувка')),
-            DropdownMenuItem(
-                value: WorkMode.static_,
-                child: Text('Статический (без продувки)')),
+          // Обязан вернуть столько же элементов в том же порядке, что items.
+          selectedItemBuilder: (context) => [
+            for (final (_, label) in _workModeLabels)
+              Text(label, overflow: TextOverflow.ellipsis),
+          ],
+          items: [
+            for (final (mode, label) in _workModeLabels)
+              DropdownMenuItem(value: mode, child: Text(label)),
           ],
           onChanged: (mode) {
             if (mode == null) return;
@@ -1744,8 +1756,17 @@ class _ModeScreenState extends State<ModeScreen>
           // запись дала бы значение вне списка и assertion (#171).
           key: ValueKey(_catalogDust(_dustTypeName)?.name),
           initialValue: _catalogDust(_dustTypeName)?.name,
+          // #182: без isExpanded длинное заводское имя переполняет поле
+          // на узком экране (как материал, #56).
+          isExpanded: true,
           decoration: const InputDecoration(labelText: 'Тип пыли'),
           hint: const Text('Выбрать из справочника'),
+          // Те же видимые записи, что items (#171): столько же элементов
+          // в том же порядке.
+          selectedItemBuilder: (context) => [
+            for (final d in widget.dust?.items ?? <DustType>[])
+              Text(d.name, overflow: TextOverflow.ellipsis),
+          ],
           items: [
             for (final d in widget.dust?.items ?? <DustType>[])
               DropdownMenuItem(value: d.name, child: Text(d.name)),
