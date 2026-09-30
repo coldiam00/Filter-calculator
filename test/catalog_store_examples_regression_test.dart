@@ -64,7 +64,7 @@ void main() {
     // Обновление приложения: заводская версия выросла.
     final v2 = jsonDecode(File(factoryAssetPath).readAsStringSync())
         as Map<String, dynamic>;
-    v2['version'] = 2;
+    v2['version'] = (v2['version'] as int) + 1;
     final store2 = makeStore(dir, factoryJson: jsonEncode(v2));
     await store2.load();
 
@@ -196,7 +196,7 @@ void main() {
       // Обновление приложения: заводская версия выросла.
       final v2 = jsonDecode(File(factoryAssetPath).readAsStringSync())
           as Map<String, dynamic>;
-      v2['version'] = 2;
+      v2['version'] = (v2['version'] as int) + 1;
       final store2 = makeStore(dir, factoryJson: jsonEncode(v2));
       await store2.load();
 
@@ -283,7 +283,7 @@ void main() {
       // вернуться должен только явно возвращённый М704.
       final v2 = jsonDecode(File(factoryAssetPath).readAsStringSync())
           as Map<String, dynamic>;
-      v2['version'] = 2;
+      v2['version'] = (v2['version'] as int) + 1;
       final store2 = makeStore(dir, factoryJson: jsonEncode(v2));
       await store2.load();
 
@@ -342,7 +342,7 @@ void main() {
       // Поднятие заводской версии не возвращает примеры.
       final v2 = jsonDecode(File(factoryAssetPath).readAsStringSync())
           as Map<String, dynamic>;
-      v2['version'] = 2;
+      v2['version'] = (v2['version'] as int) + 1;
       final store2 = makeStore(dir, factoryJson: jsonEncode(v2));
       await store2.load();
       expect(store2.find('М704'), isNull);

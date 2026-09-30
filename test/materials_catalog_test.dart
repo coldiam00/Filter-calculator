@@ -37,7 +37,10 @@ void main() {
       await store.load();
 
       expect(store.items, hasLength(18));
-      expect(store.baseVersion, 1);
+      expect(
+          store.baseVersion,
+          (jsonDecode(File(factoryAssetPath).readAsStringSync())
+              as Map<String, dynamic>)['version']);
       expect(File('${dir.path}/materials.json').existsSync(), isTrue);
 
       // Каждая запись рабочего слоя совпадает с заводской.
@@ -231,7 +234,8 @@ void main() {
       final factoryV2 =
           jsonDecode(File(factoryAssetPath).readAsStringSync())
               as Map<String, dynamic>;
-      factoryV2['version'] = 2;
+      final nextVersion = (factoryV2['version'] as int) + 1;
+      factoryV2['version'] = nextVersion;
       final items = factoryV2['items'] as List<dynamic>;
       (items[0] as Map<String, dynamic>)['perm'] = 999; // М704 в заводском
       items.add(m704()
@@ -242,7 +246,7 @@ void main() {
       final store2 = makeStore(dir, factoryJson: jsonEncode(factoryV2));
       await store2.load();
 
-      expect(store2.baseVersion, 2);
+      expect(store2.baseVersion, nextVersion);
       // Новая запись появилась.
       expect(store2.find('НовыйЗаводской'), isNotNull);
       // Variant A: было hasLength(18) = 19 − 1 скрытый.
