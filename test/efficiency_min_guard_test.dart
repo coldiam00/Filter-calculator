@@ -55,7 +55,7 @@ void main() {
     final first = makeStore();
     await first.load();
     final working = File('${dir.path}/materials.json').readAsStringSync();
-    expect(working, isNot(contains('efficiencyMin')));
+    expect('"efficiencyMin"'.allMatches(working), hasLength(17));
 
     final store = makeStore();
     await store.load();

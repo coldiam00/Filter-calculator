@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:excel/excel.dart';
@@ -379,7 +380,10 @@ void main() {
       expect(store.find('Новый единственный'), isNotNull);
       expect(store.find('М706'), isNull);
       // baseVersion сохранился (заводской слой не откатился).
-      expect(store.baseVersion, 1);
+      expect(
+          store.baseVersion,
+          (jsonDecode(File(factoryAssetPath).readAsStringSync())
+              as Map<String, dynamic>)['version']);
     });
 
     test('дубль имени внутри файла — ошибка второй строки', () async {

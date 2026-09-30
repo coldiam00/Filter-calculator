@@ -101,7 +101,8 @@ void main() {
       expect(a.toJson().containsKey('efficiencyMin'), isFalse);
     });
 
-    test('справочник прежнего формата: поле пустое у всех записей', () async {
+    test('заводской справочник: efficiencyMin по таблице #160 (часть B)',
+        () async {
       final store = CatalogStore<FilterMaterial>(
         factoryLoader: () async => File(factoryAssetPath).readAsStringSync(),
         workingFileLoader: () async => File('${dir.path}/materials.json'),
@@ -111,9 +112,17 @@ void main() {
       );
       await store.load();
       expect(store.items, hasLength(18));
-      for (final m in store.items) {
-        expect(m.efficiencyMin, isNull, reason: m.name);
-      }
+      // Решение координатора (#160, 30.09.2026): числа «Эффективности»
+      // — минимум; у Арамида и PPS — из «≥ 99,5»; у «Ручного ввода» пусто.
+      const expected = <String, double?>{
+        'М704': 13, 'М706': 18, 'М701': 15, 'М711': 99.5, 'М709': 17,
+        'М707': 99.6, 'М717': 42.6, 'М718': 42.6, 'PTFE': 99.72,
+        'Super Material GF0913': 78.8, 'М710': 7.3, 'М712': 17.8,
+        'М721': 21.9, 'М714-1': 66, 'М713': 52.7, 'Арамид': 99.5,
+        'PPS': 99.5, 'Ручной ввод': null,
+      };
+      expect({for (final m in store.items) m.name: m.efficiencyMin},
+          expected);
     });
   });
 
