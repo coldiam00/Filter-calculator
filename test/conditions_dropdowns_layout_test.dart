@@ -9,7 +9,8 @@
 //
 // Три теста, каждый в светлой и тёмной темах:
 // (а) статический режим, список пыли неактивен, выбран самый длинный
-//     заводской тип — закрытые списки без переполнения;
+//     заводской тип — закрытые списки без переполнения, выбранное имя
+//     одной строкой и сокращено многоточием (по отрисовке);
 // (б) то же в импульсном режиме (список пыли активен);
 // (в) открытый список пыли: пункты не переполняются, самый длинный
 //     выбирается касанием и показывается в закрытом списке.
@@ -28,6 +29,7 @@ import 'package:filter_calculator/theme.dart';
 import 'package:filter_calculator/ui/fields.dart';
 import 'package:filter_calculator/ui/mode_screen.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -116,6 +118,30 @@ void main() {
     probe.dispose();
   }
 
+  /// Выбранное имя в закрытом списке уместилось в поле одной строкой и
+  /// сокращено многоточием — по отрисовке, а не по параметру Text:
+  /// текст с overflow: visible рисуется за краем без исключения, и
+  /// takeException() его не видит (ревью #183).
+  void expectEllipsized(WidgetTester tester, Finder text) {
+    final paragraph = tester.renderObject<RenderParagraph>(text);
+    final boxes = paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: 0, extentOffset: longestDust.length));
+    expect(boxes.map((b) => b.top).toSet(), hasLength(1),
+        reason: 'выбранное имя обязано занимать одну строку');
+    expect(paragraph.didExceedMaxLines, isTrue,
+        reason: 'самое длинное имя на 320 px обязано быть сокращено');
+    final drawnRight =
+        boxes.map((b) => b.right).reduce((a, b) => a > b ? a : b);
+    expect(drawnRight, lessThanOrEqualTo(paragraph.size.width),
+        reason: 'текст рисуется за краем абзаца — не сокращён');
+    final field = find
+        .ancestor(of: text, matching: find.byType(InputDecorator))
+        .first;
+    expect(tester.getRect(text).right,
+        lessThanOrEqualTo(tester.getRect(field).right),
+        reason: 'выбранное имя выходит за правый край поля');
+  }
+
   /// Закрытые списки показывают выбранное: режим и самый длинный тип пыли.
   void expectClosedSelection(WidgetTester tester, String modeLabel) {
     final dustText = find.descendant(
@@ -128,6 +154,7 @@ void main() {
             matching: find.text(modeLabel)),
         findsOneWidget);
     expectRoboto(tester, dustText);
+    expectEllipsized(tester, dustText);
   }
 
   for (final brightness in Brightness.values) {
