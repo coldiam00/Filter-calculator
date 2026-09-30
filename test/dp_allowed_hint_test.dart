@@ -72,19 +72,8 @@ void main() {
       await tester.tap(header);
       await tester.pumpAndSettle();
 
-      // Экран до шторки — вне scope #180: на 320 px выпадающий список
-      // «Режим работы» (пункт «Статический (без продувки)») на main
-      // переполняется на доли пикселя. Допускаем только такое —
-      // субпиксельное по горизонтали; всё остальное валит тест.
-      final before = tester.takeException();
-      if (before != null) {
-        final m = RegExp(r'overflowed by ([\d.]+) pixels on the right')
-            .firstMatch(before.toString());
-        expect(m, isNotNull, reason: 'неожиданное исключение: $before');
-        expect(double.parse(m!.group(1)!), lessThan(1.0),
-            reason: 'экран на 320 px переполнен сильнее известного: '
-                '$before');
-      }
+      expect(tester.takeException(), isNull,
+          reason: 'экран на 320 px переполнен ещё до шторки');
 
       final dpField =
           find.widgetWithText(TextField, kDpAllowedField.label);
