@@ -2,12 +2,11 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../data/catalog_store.dart';
 import '../data/material.dart' as mat;
 import '../data/material_excel.dart';
+import '../share/file_delivery.dart';
 import '../theme.dart';
 
 /// Экран справочника материалов: список с группировкой, поиск,
@@ -62,7 +61,12 @@ class _MaterialsScreenState extends State<MaterialsScreen> {
     // Делимся только своими записями (без примеров) — #116, часть 2.
     final json = catalog.exportJsonForShare();
     try {
-      await Share.share(json, subject: 'Справочник материалов (JSON)');
+      final delivery = await deliverTextAsFile(
+          text: json,
+          subject: 'Справочник материалов (JSON)',
+          fileName:
+              'materials_${DateTime.now().millisecondsSinceEpoch}.json');
+      if (mounted) showFileDeliveryResult(context, delivery);
     } catch (e) {
       // #113: отказ платформенного шаринга — снекбар, а не непойманное
       // исключение (образец — находка №5 из #104, mode_screen._share).
@@ -82,15 +86,14 @@ class _MaterialsScreenState extends State<MaterialsScreen> {
       final own =
           catalog.allItems.where((m) => !catalog.isExample(m.name)).toList();
       final bytes = exportMaterialsExcel(own);
-      final dir = await getTemporaryDirectory();
-      final file = File(
-          '${dir.path}/materials_${DateTime.now().millisecondsSinceEpoch}.xlsx');
-      await file.writeAsBytes(bytes);
-      await Share.shareXFiles([XFile(file.path)],
-          text: 'Справочник материалов (Excel)');
+      final delivery = await deliverFile(
+          bytes: bytes,
+          fileName:
+              'materials_${DateTime.now().millisecondsSinceEpoch}.xlsx',
+          shareText: 'Справочник материалов (Excel)');
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('Выгружены только ваши записи — примеры не выгружаются')));
+        showFileDeliveryResult(context, delivery,
+            note: 'Выгружены только ваши записи — примеры не выгружаются');
       }
     } catch (e) {
       if (mounted) {

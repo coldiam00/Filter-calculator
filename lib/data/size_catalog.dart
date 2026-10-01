@@ -1,5 +1,5 @@
 /// Библиотека типоразмеров приложения: [CatalogStore]<[CartridgeSize]>,
-/// настроенный на (пустой) заводской asset и рабочий файл в документах.
+/// настроенный на (пустой) заводской asset и рабочий файл в папке данных.
 ///
 /// Хранилище — тот же [CatalogStore], что у материалов (#22) и пыли (#23):
 /// код не дублируется, специфика — только в колбэках сериализации и ключе
@@ -9,8 +9,8 @@ library;
 import 'dart:io';
 
 import 'package:flutter/services.dart' show rootBundle;
-import 'package:path_provider/path_provider.dart';
 
+import 'app_data_dir.dart';
 import 'cartridge_size.dart';
 import 'catalog_store.dart';
 
@@ -19,7 +19,7 @@ import 'catalog_store.dart';
 /// пользователем (#27).
 const kSizesFactoryAsset = 'assets/sizes_factory.json';
 
-/// Имя рабочего файла в каталоге документов приложения.
+/// Имя рабочего файла в папке данных приложения (app_data_dir.dart).
 const kSizesWorkingFile = 'sizes.json';
 
 /// Создаёт библиотеку типоразмеров с продакшн-путями.
@@ -27,7 +27,7 @@ const kSizesWorkingFile = 'sizes.json';
 CatalogStore<CartridgeSize> createSizeCatalog() => CatalogStore(
       factoryLoader: () => rootBundle.loadString(kSizesFactoryAsset),
       workingFileLoader: () async => File(
-          '${(await getApplicationDocumentsDirectory()).path}/$kSizesWorkingFile'),
+          '${(await appDataDirectory()).path}/$kSizesWorkingFile'),
       fromJson: CartridgeSize.fromJson,
       toJson: (s) => s.toJson(),
       nameOf: (s) => s.name,

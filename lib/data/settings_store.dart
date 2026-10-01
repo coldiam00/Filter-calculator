@@ -1,6 +1,6 @@
 /// Настройки приложения: параметры производства (#117).
 ///
-/// Хранение — маленький JSON-файл в документах приложения (settings.json),
+/// Хранение — маленький JSON-файл в папке данных приложения (settings.json),
 /// единообразно с рабочими файлами справочников (#22/#23): читаемо,
 /// тестируется без моков SharedPreferences, переживает обновления.
 ///
@@ -14,9 +14,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:path_provider/path_provider.dart';
 
 import '../engine/calculator.dart' show kDefaultVelocityCeiling;
+import 'app_data_dir.dart';
 import 'atomic_write.dart';
 
 /// Допустимый диапазон предельной удельной нагрузки, м/мин (#117, шаг 3):
@@ -44,10 +44,10 @@ class AppSettings extends ChangeNotifier {
   AppSettings({required Future<File> Function() fileLoader})
       : _fileLoader = fileLoader;
 
-  /// Продакшн-конструктор: settings.json в документах приложения.
+  /// Продакшн-конструктор: settings.json в папке данных приложения.
   factory AppSettings.production() => AppSettings(
         fileLoader: () async => File(
-            '${(await getApplicationDocumentsDirectory()).path}/settings.json'),
+            '${(await appDataDirectory()).path}/settings.json'),
       );
 
   /// Предельная удельная нагрузка (потолок допустимой скорости), м/мин.

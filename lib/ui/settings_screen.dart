@@ -2,11 +2,10 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../data/settings_excel.dart';
 import '../data/settings_store.dart';
+import '../share/file_delivery.dart';
 import '../theme.dart';
 
 /// Экран «Настройки»: предельная удельная нагрузка — потолок допустимой
@@ -85,15 +84,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
     try {
       final bytes = exportProductionSettingsExcel(
           velocityCeiling: widget.settings.velocityCeiling);
-      final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/production_settings_'
-          '${DateTime.now().millisecondsSinceEpoch}.xlsx');
-      await file.writeAsBytes(bytes);
-      await Share.shareXFiles([XFile(file.path)],
-          text: 'Параметры производства (Excel)');
+      final delivery = await deliverFile(
+          bytes: bytes,
+          fileName: 'production_settings_'
+              '${DateTime.now().millisecondsSinceEpoch}.xlsx',
+          shareText: 'Параметры производства (Excel)');
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Выгружены параметры этого производства')));
+      showFileDeliveryResult(context, delivery,
+          note: 'Выгружены параметры этого производства');
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
