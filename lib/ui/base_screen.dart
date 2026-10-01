@@ -36,22 +36,38 @@ class BaseScreen extends StatefulWidget {
 }
 
 class BaseScreenState extends State<BaseScreen> {
-  String _search = '';
+  /// Текст поиска (#191): живёт в состоянии экрана, а не в самом поле.
+  /// Поле пересоздаётся (пустая база показывает заглушку без него), но
+  /// контроллер — тот же, и фильтр читает его же: поле и фильтр не
+  /// расходятся ни в каком состоянии.
+  final _search = TextEditingController();
   static final _dateFmt = DateFormat('dd.MM.yyyy HH:mm');
 
   @override
   void initState() {
     super.initState();
     widget.cards.addListener(_onChanged);
+    _search.addListener(_onSearchChanged);
   }
 
   @override
   void dispose() {
     widget.cards.removeListener(_onChanged);
+    _search.dispose();
     super.dispose();
   }
 
   void _onChanged() {
+    // #191: база опустела — искать нечего, поиск сбрасывается: новая
+    // карточка должна быть видна сразу, а не прятаться за старым запросом.
+    if (widget.cards.items.isEmpty && _search.text.isNotEmpty) {
+      _search.clear(); // перерисовка — через _onSearchChanged
+      return;
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _onSearchChanged() {
     if (mounted) setState(() {});
   }
 
@@ -170,7 +186,7 @@ class BaseScreenState extends State<BaseScreen> {
 
   /// Поиск по имени и комментарию — регистронезависимо (образец #29).
   List<ProductCard> get _visible {
-    final q = _search.trim().toLowerCase();
+    final q = _search.text.trim().toLowerCase();
     if (q.isEmpty) return widget.cards.items;
     return widget.cards.items
         .where((c) =>
@@ -372,12 +388,12 @@ class BaseScreenState extends State<BaseScreen> {
         child: Row(children: [
           Expanded(
             child: TextField(
+              controller: _search,
               decoration: const InputDecoration(
                 prefixIcon: Icon(Icons.search),
                 hintText: 'Поиск по имени или комментарию',
                 isDense: true,
               ),
-              onChanged: (v) => setState(() => _search = v),
             ),
           ),
           // Обмен файлом (#106 ч.2): вся база ↔ .fcards.
@@ -404,7 +420,17 @@ class BaseScreenState extends State<BaseScreen> {
       ),
       Expanded(
         child: items.isEmpty
-            ? const Center(child: Text('Ничего не найдено'))
+            ? Center(
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  const Text('Ничего не найдено'),
+                  const SizedBox(height: 8),
+                  TextButton.icon(
+                    onPressed: _search.clear,
+                    icon: const Icon(Icons.clear),
+                    label: const Text('Сбросить поиск'),
+                  ),
+                ]),
+              )
             : ListView.builder(
                 padding: const EdgeInsets.all(12),
                 itemCount: items.length,
