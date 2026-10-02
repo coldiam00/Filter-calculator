@@ -163,10 +163,18 @@ void main() {
     await tester.pump();
   }
 
-  File singleSaved() {
+  /// Сохранённый файл — по пути, который отдал подменный диалог: этот путь
+  /// код пишет и показывает в «Сохранено: …» ([ext] — если его стёрли в
+  /// диалоге, код дописывает сам). Листинг папки только подтверждает, что
+  /// файл ровно один: путь из листинга с путём из диалога не сравнивается —
+  /// на Windows листинг склеивает имя через «\», а диалог отдал «/».
+  File singleSaved({String? ext}) {
     final files = outDir.listSync().whereType<File>().toList();
     expect(files, hasLength(1), reason: 'ровно один сохранённый файл');
-    return files.single;
+    final answered = picker.answers.single!;
+    final saved = File(ext == null ? answered : '$answered.$ext');
+    expect(saved.existsSync(), isTrue, reason: 'файл — там, где выбрали');
+    return saved;
   }
 
   void expectNoShareNoTemp() {
@@ -241,7 +249,7 @@ void main() {
 
       expect(picker.fileNames.single, matches(RegExp(r'^dust_\d+\.json$')));
       expect(picker.extensions.single, ['json']);
-      final saved = singleSaved();
+      final saved = singleSaved(ext: 'json');
       expect(saved.path, '${outDir.path}/пыль.json');
       expect(saved.readAsStringSync(), store.exportJsonForShare());
       expect(find.text('Сохранено: ${saved.path}'), findsOneWidget);
@@ -502,6 +510,9 @@ class _SavePicker extends FilePicker {
   final fileNames = <String?>[];
   final extensions = <List<String>?>[];
 
+  /// Что диалог вернул (выбранный путь или null — отмена).
+  final answers = <String?>[];
+
   _SavePicker(this.answer);
 
   @override
@@ -516,6 +527,8 @@ class _SavePicker extends FilePicker {
   }) async {
     fileNames.add(fileName);
     extensions.add(allowedExtensions);
-    return answer(fileName);
+    final path = answer(fileName);
+    answers.add(path);
+    return path;
   }
 }
