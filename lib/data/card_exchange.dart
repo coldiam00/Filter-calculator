@@ -64,6 +64,56 @@ String photoContentHash(Uint8List bytes) {
 Map<String, dynamic> canonicalCardJson(ProductCard c) =>
     Map.of(c.toJson())..remove('photos');
 
+/// Содержимое карточки для решения «конфликт или без изменений» (#193):
+/// [canonicalCardJson] без даты изменения. Одна дата — не повод
+/// спрашивать человека: поля и снимки совпадают, терять нечего.
+String _contentJson(ProductCard c) =>
+    jsonEncode(canonicalCardJson(c)..remove('updatedAt'));
+
+/// Откуда файл обмена (#193, раздел C): устройство и время выгрузки из
+/// manifest.json. Ключи необязательные, kExchangeFormatVersion не
+/// поднимается: файл прежней версии их не несёт и читается как раньше.
+class ExchangeSource {
+  /// Имя устройства-отправителя («ПК», «Телефон», «Ноутбук цеха»);
+  /// null — файл прежней версии.
+  final String? device;
+
+  /// Время выгрузки (местное время устройства-отправителя); null — нет.
+  final DateTime? exportedAt;
+
+  const ExchangeSource({this.device, this.exportedAt});
+
+  /// Сведений нет вовсе (файл прежней версии без ключей).
+  bool get isEmpty => device == null && exportedAt == null;
+
+  /// Ключи manifest.json (только заполненные).
+  Map<String, dynamic> toManifest() => {
+        if (exportedAt != null) 'exportedAt': exportedAt!.toIso8601String(),
+        if (device != null) 'device': device,
+      };
+
+  /// Толерантное чтение: нечитаемое значение — как отсутствующее (файл
+  /// из-за сведений об источнике не отбивается).
+  factory ExchangeSource.fromManifest(Map<String, dynamic> m) {
+    final device = m['device'];
+    final at = m['exportedAt'];
+    return ExchangeSource(
+      device: device is String && device.trim().isNotEmpty
+          ? device.trim()
+          : null,
+      exportedAt: at is String ? DateTime.tryParse(at) : null,
+    );
+  }
+}
+
+/// Решение по умолчанию в конфликте (#193): оставить более новую версию
+/// по дате изменения. Даты равны — своё (ничего не меняется).
+CardConflictChoice defaultConflictChoice(
+        ProductCard existing, ProductCard incoming) =>
+    incoming.updatedAt.isAfter(existing.updatedAt)
+        ? CardConflictChoice.replace
+        : CardConflictChoice.keepOwn;
+
 /// Разобранный архив обмена.
 class CardExchangeBundle {
   /// Карточки из cards.json (в порядке файла).
@@ -77,15 +127,23 @@ class CardExchangeBundle {
   /// SizePhotoStore.addAll, #96: ошибка одного файла не роняет пачку).
   final List<String> brokenPhotos;
 
-  CardExchangeBundle(this.cards, this.photos, this.brokenPhotos);
+  /// Откуда файл (#193): устройство и время выгрузки из manifest.json.
+  final ExchangeSource source;
+
+  CardExchangeBundle(this.cards, this.photos, this.brokenPhotos,
+      {this.source = const ExchangeSource()});
 }
 
 /// Сборка архива обмена. Top-level — выполняется в изоляте (compute).
 /// [cardsJson] — toJson карточек; [photoPaths] — пути файлов снимков,
 /// только те, на которые есть ссылки. Отсутствующий на диске файл
 /// пропускается (ссылка останется битой — её обработает импорт).
+///
+/// [source] (#193) — устройство и время выгрузки в manifest.json; без
+/// него пишется только время, как до #193.
 Uint8List buildExchangeArchive(
-    List<Map<String, dynamic>> cardsJson, List<String> photoPaths) {
+    List<Map<String, dynamic>> cardsJson, List<String> photoPaths,
+    {ExchangeSource? source}) {
   final archive = Archive();
   archive.addFile(ArchiveFile.string(
       'manifest.json',
@@ -93,6 +151,7 @@ Uint8List buildExchangeArchive(
         'exchangeVersion': kExchangeFormatVersion,
         'exportedAt': DateTime.now().toIso8601String(),
         'cardCount': cardsJson.length,
+        ...?source?.toManifest(),
       })));
   archive.addFile(
       ArchiveFile.string('cards.json', jsonEncode({'items': cardsJson})));
@@ -115,6 +174,11 @@ Uint8List buildExchangeArchive(
 Uint8List buildExchangeArchiveTask(
         (List<Map<String, dynamic>>, List<String>) args) =>
     buildExchangeArchive(args.$1, args.$2);
+
+/// Обёртка для compute со сведениями об источнике (#193).
+Uint8List buildExchangeArchiveWithSourceTask(
+        (List<Map<String, dynamic>>, List<String>, ExchangeSource) args) =>
+    buildExchangeArchive(args.$1, args.$2, source: args.$3);
 
 /// Разбор архива обмена. Top-level — выполняется в изоляте (compute).
 /// Чужой/повреждённый/обрезанный файл → FormatException с понятным
@@ -187,7 +251,8 @@ CardExchangeBundle parseExchangeArchive(Uint8List bytes) {
       }
     }
   }
-  return CardExchangeBundle(cards, photos, broken);
+  return CardExchangeBundle(cards, photos, broken,
+      source: ExchangeSource.fromManifest(manifest));
 }
 
 /// Выбор пользователя при конфликте «тот же id, содержимое отличается».
@@ -203,6 +268,11 @@ class CardImportReport {
   var renamed = 0; // приезжей выдано свободное имя
   var unavailable = 0; // незнакомая форма — показывается недоступной
   var missingPhotos = 0; // снимков не хватило/битые
+
+  /// Снимки, на которые до импорта ссылались карточки базы, а после —
+  /// никто (#193): фото заменённых карточек. Импорт их не удаляет —
+  /// вызывающий переносит их в резервную копию.
+  final evictedPhotos = <String>[];
 
   String summary() {
     final parts = <String>[
@@ -271,6 +341,7 @@ Future<CardImportReport> mergeCardExchange({
   final items = (doc['items'] as List<dynamic>)
       .map((e) => ProductCard.fromJson(e as Map<String, dynamic>))
       .toList();
+  final photosBefore = {for (final c in items) ...c.photos};
 
   // Снимок пригоден к записи, только если он целый И его имя — базовое
   // имя файла (#189): имя попадает в путь записи дословно, а на Windows
@@ -337,10 +408,9 @@ Future<CardImportReport> mergeCardExchange({
       continue;
     }
 
-    // Тот же id: канонический JSON без photos + снимки множеством хэшей.
-    final sameFields =
-        jsonEncode(canonicalCardJson(existing)) ==
-            jsonEncode(canonicalCardJson(incoming));
+    // Тот же id: канонический JSON без photos (и без даты изменения,
+    // #193) + снимки множеством хэшей.
+    final sameFields = _contentJson(existing) == _contentJson(incoming);
     final incomingHashes = incoming.photos
         .map((p) => photoContentHash(bundle.photos[p]!))
         .toSet();
@@ -388,6 +458,8 @@ Future<CardImportReport> mergeCardExchange({
           photos: incoming.photos,
           comment: incoming.comment,
           createdAt: incoming.createdAt,
+          // #193: импорт сохраняет дату изменения из файла.
+          updatedAt: incoming.storedUpdatedAt,
           sourceFormatVersion: incoming.sourceFormatVersion,
           extra: incoming.extra,
           // id не передаём — свежий
@@ -422,6 +494,9 @@ Future<CardImportReport> mergeCardExchange({
         File('${tmp.path}/$name').renameSync('${photosDir.path}/$name');
       }
     }
+    final photosAfter = {for (final c in items) ...c.photos};
+    report.evictedPhotos
+        .addAll(photosBefore.where((p) => !photosAfter.contains(p)));
   } finally {
     if (tmp.existsSync()) tmp.deleteSync(recursive: true);
   }

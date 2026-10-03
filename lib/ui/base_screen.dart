@@ -7,6 +7,8 @@ import 'package:intl/intl.dart';
 
 import '../data/card_exchange.dart';
 import '../data/catalog_store.dart';
+import '../data/data_backups.dart';
+import '../data/device_name.dart';
 import '../data/product_card.dart';
 import '../data/size_photo_store.dart';
 import '../engine/calculator.dart';
@@ -23,11 +25,16 @@ class BaseScreen extends StatefulWidget {
   /// Открыть карточку в расчётном экране её режима.
   final void Function(ProductCard card) onOpen;
 
+  /// Резервные копии перед импортом (#193); null — рядом с рабочим
+  /// файлом базы (в продакшне это папка данных приложения).
+  final DataBackups? backups;
+
   const BaseScreen({
     super.key,
     required this.cards,
     required this.photos,
     required this.onOpen,
+    this.backups,
   });
 
   @override
@@ -41,6 +48,9 @@ class BaseScreenState extends State<BaseScreen> {
   /// расходятся ни в каком состоянии.
   final _search = TextEditingController();
   static final _dateFmt = DateFormat('dd.MM.yyyy HH:mm');
+
+  DataBackups get _backups =>
+      widget.backups ?? DataBackups.besideFile(widget.cards.workingFile);
 
   @override
   void initState() {
@@ -88,9 +98,12 @@ class BaseScreenState extends State<BaseScreen> {
           if (f.existsSync()) photoPaths.add(f.path);
         }
       }
-      final bytes = await compute(buildExchangeArchiveTask,
-          (<Map<String, dynamic>>[for (final c in cards) c.toJson()],
-              photoPaths));
+      final bytes = await compute(buildExchangeArchiveWithSourceTask, (
+        <Map<String, dynamic>>[for (final c in cards) c.toJson()],
+        photoPaths,
+        // #193: откуда и когда файл — в manifest.json.
+        ExchangeSource(device: currentDeviceName, exportedAt: DateTime.now()),
+      ));
       final delivery = await deliverFile(
           bytes: bytes,
           fileName: 'cards_${DateTime.now().millisecondsSinceEpoch}'
@@ -126,17 +139,33 @@ class BaseScreenState extends State<BaseScreen> {
       final bytes = f.bytes ?? await File(f.path!).readAsBytes();
       final bundle = await compute(parseExchangeArchive, bytes);
       if (!mounted) return;
+      // #193: откуда файл — до всякого изменения базы.
+      if (await _confirmImport(bundle) != true || !mounted) return;
+      // #193: страховка до всякой записи; не создалась — импорта нет.
+      final backup = await backupBeforeImport(widget.cards, _backups,
+          what: BackupWhat.cards,
+          label: bundle.source.isEmpty
+              ? 'Импорт карточек (.fcards)'
+              : 'Импорт карточек (.fcards), ${sourceText(bundle.source)}');
+      final photosDir = await widget.photos.dir();
       final report = await mergeCardExchange(
         store: widget.cards,
-        photosDir: await widget.photos.dir(),
+        photosDir: photosDir,
         bundle: bundle,
         resolveConflict: (existing, incoming) async =>
             await _askConflict(existing, incoming) ??
             CardConflictChoice.keepOwn,
       );
+      // Снимки заменённых карточек — в ту же копию, не в корзину.
+      await _backups.stashPhotos(backup, photosDir, report.evictedPhotos);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text('Импорт: ${report.summary()}')));
+      }
+    } on BackupException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(e.message), duration: const Duration(seconds: 8)));
       }
     } on FormatException catch (e) {
       if (mounted) {
@@ -151,37 +180,75 @@ class BaseScreenState extends State<BaseScreen> {
     }
   }
 
-  /// Конфликт «тот же id, содержимое отличается» (#106 ч.2): обе
-  /// версии по createdAt, выбор — заменить / оставить своё / копией.
-  Future<CardConflictChoice?> _askConflict(
-      ProductCard existing, ProductCard incoming) {
-    final fmt = DateFormat('dd.MM.yyyy HH:mm');
-    return showDialog<CardConflictChoice>(
+  /// Подтверждение импорта (#193): откуда файл и сколько в нём карточек;
+  /// перед импортом делается резервная копия базы.
+  Future<bool?> _confirmImport(CardExchangeBundle bundle) {
+    final source = bundle.source;
+    final origin = source.isEmpty
+        ? 'Файл прежней версии: устройство и время выгрузки в нём не '
+            'указаны.'
+        : '${_capitalize(sourceText(source))}.';
+    return showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text('«${existing.name}»: разные версии'),
-        content: Text('Карточка с тем же идентификатором уже есть, но '
-            'содержимое отличается.\n\n'
-            'Здесь: ${fmt.format(existing.createdAt)}\n'
-            'В файле: ${fmt.format(incoming.createdAt)}'),
+        title: const Text('Импорт карточек'),
+        content: Text('$origin\n'
+            'Карточек в файле: ${bundle.cards.length}.\n\n'
+            'Перед импортом будет сделана резервная копия базы — '
+            'её можно восстановить в «Настройках».'),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx, CardConflictChoice.keepOwn),
-            child: const Text('Оставить свою'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, CardConflictChoice.addCopy),
-            child: const Text('Добавить копией'),
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Отмена'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(ctx, CardConflictChoice.replace),
-            child: const Text('Заменить'),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Импортировать'),
           ),
         ],
       ),
     );
   }
 
+  static String _capitalize(String s) =>
+      s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
+
+  /// Конфликт «тот же id, содержимое отличается» (#106 ч.2, #193): обе
+  /// даты изменения, более новая версия помечена, кнопка по умолчанию
+  /// (выделенная, с фокусом — Enter) — оставить более новую.
+  Future<CardConflictChoice?> _askConflict(
+      ProductCard existing, ProductCard incoming) {
+    final fmt = DateFormat('dd.MM.yyyy HH:mm');
+    final preferred = defaultConflictChoice(existing, incoming);
+    final incomingNewer = preferred == CardConflictChoice.replace;
+    final ownNewer = existing.updatedAt.isAfter(incoming.updatedAt);
+    Widget choice(BuildContext ctx, CardConflictChoice c, String label) {
+      void onPressed() => Navigator.pop(ctx, c);
+      return c == preferred
+          ? FilledButton(
+              autofocus: true, onPressed: onPressed, child: Text(label))
+          : TextButton(onPressed: onPressed, child: Text(label));
+    }
+
+    return showDialog<CardConflictChoice>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('«${existing.name}»: разные версии'),
+        content: Text('Карточка с тем же идентификатором уже есть, но '
+            'содержимое отличается.\n\n'
+            'На этом устройстве: изменена '
+            '${fmt.format(existing.updatedAt)}'
+            '${ownNewer ? ' — новее' : ''}\n'
+            'В файле: изменена ${fmt.format(incoming.updatedAt)}'
+            '${incomingNewer ? ' — новее' : ''}'),
+        actions: [
+          choice(ctx, CardConflictChoice.keepOwn, 'Оставить свою'),
+          choice(ctx, CardConflictChoice.addCopy, 'Добавить копией'),
+          choice(ctx, CardConflictChoice.replace, 'Заменить'),
+        ],
+      ),
+    );
+  }
 
   /// Поиск по имени и комментарию — регистронезависимо (образец #29).
   List<ProductCard> get _visible {
@@ -441,7 +508,7 @@ class BaseScreenState extends State<BaseScreen> {
                       title: Text(c.name),
                       subtitle: Text(
                           '${_modeTitle(c)} · ${_summary(c)} · '
-                          '${_dateFmt.format(c.createdAt)}'
+                          'изменена ${_dateFmt.format(c.updatedAt)}'
                           '${c.comment != null && c.comment!.isNotEmpty ? '\n${c.comment}' : ''}'),
                       isThreeLine:
                           c.comment != null && c.comment!.isNotEmpty,
@@ -460,4 +527,17 @@ class BaseScreenState extends State<BaseScreen> {
       ),
     ]);
   }
+}
+
+/// «файл с „ПК“, выгружен 02.10.2026 14:30» (#193). Нет устройства или
+/// времени — только то, что есть.
+String sourceText(ExchangeSource source) {
+  final at = source.exportedAt;
+  final when =
+      at == null ? null : DateFormat('dd.MM.yyyy HH:mm').format(at);
+  if (source.device == null) return when == null ? '' : 'файл выгружен $when';
+  return [
+    'файл с „${source.device}“',
+    if (when != null) 'выгружен $when',
+  ].join(', ');
 }

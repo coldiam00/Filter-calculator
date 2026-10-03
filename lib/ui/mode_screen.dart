@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../data/card_exchange.dart';
 import '../data/catalog_store.dart';
+import '../data/device_name.dart';
 import '../data/dust.dart';
 import '../data/material.dart';
 import '../data/param_bus.dart';
@@ -626,10 +627,14 @@ class _ModeScreenState extends State<ModeScreen>
     // Снимок условий на момент сохранения (#29 → #80): карточка
     // воспроизводится независимо от последующих правок справочников
     // и настроек.
+    // #193: дата изменения ставится при создании — та же, что создания.
+    final now = DateTime.now();
     final card = _cardFromValues(
       name,
       comment: result.comment.isEmpty ? null : result.comment,
       photos: _draftPhotos,
+      createdAt: now,
+      updatedAt: now,
     );
     // #108: отказ записи (нет места/прав) не проглатываем — понятное
     // сообщение; прежний рабочий файл при этом цел (атомарная запись).
@@ -825,7 +830,8 @@ class _ModeScreenState extends State<ModeScreen>
       {String? comment,
       List<String> photos = const [],
       String? id,
-      DateTime? createdAt}) {
+      DateTime? createdAt,
+      DateTime? updatedAt}) {
     return ProductCard(
       name: name,
       modeIndex: kModes.indexOf(widget.mode),
@@ -852,6 +858,7 @@ class _ModeScreenState extends State<ModeScreen>
       // сохраняется (новая карточка — без id, получит свежий).
       id: id,
       createdAt: createdAt,
+      updatedAt: updatedAt,
     );
   }
 
@@ -874,8 +881,12 @@ class _ModeScreenState extends State<ModeScreen>
         final f = await photos.fileFor(p);
         if (f.existsSync()) photoPaths.add(f.path);
       }
-      final bytes = await compute(buildExchangeArchiveTask,
-          (<Map<String, dynamic>>[c.toJson()], photoPaths));
+      final bytes = await compute(buildExchangeArchiveWithSourceTask, (
+        <Map<String, dynamic>>[c.toJson()],
+        photoPaths,
+        // #193: откуда и когда файл — в manifest.json.
+        ExchangeSource(device: currentDeviceName, exportedAt: DateTime.now()),
+      ));
       final delivery = await deliverFile(
           bytes: bytes,
           fileName: 'card_${DateTime.now().millisecondsSinceEpoch}'
@@ -904,7 +915,8 @@ class _ModeScreenState extends State<ModeScreen>
       ),
     );
     if (name == null) return; // отмена
-    final renamed = c.copyWith(name: name.trim());
+    // #193: переименование — изменение карточки.
+    final renamed = c.copyWith(name: name.trim(), updatedAt: DateTime.now());
     if (normalizeEntryName(renamed.name).isEmpty) {
       if (mounted) _showCardError('Пустое название');
       return;
@@ -962,7 +974,8 @@ class _ModeScreenState extends State<ModeScreen>
         comment: c.comment,
         photos: [...c.photos, ..._draftPhotos],
         id: c.id,
-        createdAt: c.createdAt);
+        createdAt: c.createdAt,
+        updatedAt: DateTime.now()); // #193
     // #108: отказ записи — понятное сообщение, не молчание.
     try {
       await store.update(c.name, card);
@@ -1408,7 +1421,9 @@ class _ModeScreenState extends State<ModeScreen>
     if (deleted < cardCount && card != null) {
       // Фото принадлежит карточке — обновляем карточку (#61).
       final rest = [...card.photos]..removeAt(deleted);
-      await widget.cards!.update(card.name, card.copyWith(photos: rest));
+      // #193: правка фото — изменение карточки.
+      await widget.cards!.update(card.name,
+          card.copyWith(photos: rest, updatedAt: DateTime.now()));
       if (!mounted) return; // #104: пересоздание экрана во время записи
     } else {
       setState(() => _draftPhotos.removeAt(deleted - cardCount));

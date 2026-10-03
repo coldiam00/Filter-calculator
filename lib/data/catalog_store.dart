@@ -127,6 +127,10 @@ class CatalogStore<T> extends ChangeNotifier {
   /// Хранилище загружено и готово к работе.
   bool get isLoaded => _loaded;
 
+  /// Рабочий файл (#193): его папка — папка данных, рядом с ним живут
+  /// резервные копии; его имя — в копии перед импортом.
+  Future<File> workingFile() => _workingFileLoader();
+
   /// Видимые записи (скрытые заводские исключены).
   List<T> get items => List.unmodifiable(
       _items.where((m) => !_hidden.contains(normalizeEntryName(_nameOf(m)))));
@@ -226,6 +230,11 @@ class CatalogStore<T> extends ChangeNotifier {
   /// обновление приложения (version вырос) — подхват новых заводских
   /// записей без затирания пользовательских правок.
   Future<void> load() async {
+    // Повторная загрузка (#193: после восстановления из резервной копии)
+    // начинается с чистого листа: прежние сообщения к новому файлу не
+    // относятся.
+    _loadError = null;
+    _saveError = null;
     final factoryDoc =
         jsonDecode(await _factoryLoader()) as Map<String, dynamic>;
     _factoryVersion = factoryDoc['version'] as int;

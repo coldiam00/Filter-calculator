@@ -1,9 +1,11 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../data/catalog_store.dart';
+import '../data/data_backups.dart';
 import '../data/dust.dart';
 import '../data/dust_excel.dart';
 import '../data/material.dart' as mat;
@@ -17,7 +19,11 @@ import 'materials_screen.dart' show ProvenanceChip;
 class DustScreen extends StatefulWidget {
   final CatalogStore<DustType> catalog;
 
-  const DustScreen({super.key, required this.catalog});
+  /// Резервные копии перед импортом (#193); null — рядом с рабочим
+  /// файлом справочника (в продакшне это папка данных приложения).
+  final DataBackups? backups;
+
+  const DustScreen({super.key, required this.catalog, this.backups});
 
   @override
   State<DustScreen> createState() => _DustScreenState();
@@ -28,6 +34,21 @@ class _DustScreenState extends State<DustScreen> {
   String? _characterFilter;
 
   CatalogStore<DustType> get catalog => widget.catalog;
+
+  DataBackups get _backups =>
+      widget.backups ?? DataBackups.besideFile(catalog.workingFile);
+
+  /// Копия справочника перед импортом (#193). Не создалась —
+  /// [BackupException], импорт не выполняется.
+  Future<void> _backupBeforeImport(String how) => backupBeforeImport(
+      catalog, _backups,
+      what: BackupWhat.dust,
+      label: 'Импорт справочника пыли ($how)');
+
+  void _showBackupFailure(BackupException e) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(e.message), duration: const Duration(seconds: 8)));
+  }
 
   @override
   void initState() {
@@ -127,6 +148,9 @@ class _DustScreenState extends State<DustScreen> {
       if (!mounted) return;
       final mode = await _showImportPreview(preview);
       if (mode == null || !mounted) return;
+      await _backupBeforeImport(mode == DustImportMode.replace
+          ? 'Excel, заменить'
+          : 'Excel, объединить');
       await applyDustExcelImport(catalog, preview, mode);
       if (mounted) {
         final removed =
@@ -136,6 +160,8 @@ class _DustScreenState extends State<DustScreen> {
                 'обновлено ${preview.updated}'
                 '${removed > 0 ? ', удалено $removed' : ''}')));
       }
+    } on BackupException catch (e) {
+      if (mounted) _showBackupFailure(e);
     } on FormatException catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -257,11 +283,16 @@ class _DustScreenState extends State<DustScreen> {
     );
     if (ok != true || !mounted) return;
     try {
+      // Нечитаемый JSON отбивается до копии: импорта всё равно не будет.
+      jsonDecode(controller.text);
+      await _backupBeforeImport('JSON, заменить');
       await catalog.importJson(controller.text);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('Справочник импортирован')));
       }
+    } on BackupException catch (e) {
+      if (mounted) _showBackupFailure(e);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)

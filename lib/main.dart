@@ -6,6 +6,7 @@ import 'data/app_data_dir.dart';
 import 'data/card_catalog.dart';
 import 'data/card_migration.dart';
 import 'data/catalog_store.dart';
+import 'data/data_backups.dart';
 import 'data/dust.dart';
 import 'data/dust_catalog.dart';
 import 'data/material.dart';
@@ -79,6 +80,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// Фото изделий (#61, #80).
   final SizePhotoStore _sizePhotos = SizePhotoStore.production();
+
+  /// Резервные копии перед импортом (#193): папка данных приложения.
+  final DataBackups _backups = DataBackups.production();
 
   @override
   void initState() {
@@ -212,6 +216,7 @@ class _HomeScreenState extends State<HomeScreen> {
           key: _baseKey,
           cards: _cards,
           photos: _sizePhotos,
+          backups: _backups,
           onOpen: _openFromBase),
     ];
 
@@ -226,7 +231,8 @@ class _HomeScreenState extends State<HomeScreen> {
             tooltip: 'Справочник материалов',
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute<void>(
-                builder: (_) => MaterialsScreen(catalog: _materials),
+                builder: (_) =>
+                    MaterialsScreen(catalog: _materials, backups: _backups),
               ),
             ),
           ),
@@ -235,7 +241,7 @@ class _HomeScreenState extends State<HomeScreen> {
             tooltip: 'Справочник пыли',
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute<void>(
-                builder: (_) => DustScreen(catalog: _dust),
+                builder: (_) => DustScreen(catalog: _dust, backups: _backups),
               ),
             ),
           ),
@@ -244,7 +250,12 @@ class _HomeScreenState extends State<HomeScreen> {
             tooltip: 'Настройки',
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute<void>(
-                builder: (_) => SettingsScreen(settings: _settings),
+                builder: (_) => SettingsScreen(
+                  settings: _settings,
+                  backups: _backups,
+                  stores: [_cards, _materials, _dust],
+                  photos: _sizePhotos,
+                ),
               ),
             ),
           ),
