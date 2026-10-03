@@ -7,6 +7,8 @@
 // кольца (низ сплошной, верх штриховой); подписи с числами по #177 не
 // налезают друг на друга и не выходят за холст, включая 320 px (#58);
 // подсветка ошибок, в том числе контроль W_in.
+import 'dart:math' show cos, sin;
+
 import 'package:filter_calculator/engine/calculator.dart';
 import 'package:filter_calculator/ui/cartridge_diagram.dart';
 import 'package:flutter/material.dart';
@@ -108,8 +110,9 @@ void main() {
       flow: 600));
 
   // 264 — холст на телефоне 320 px (ListView 12+12, Card 4+4, отступ
-  // 12+12); 320 — узкое окно; 1000 — широкий экран.
-  final widths = [264.0, 320.0, 360.0, 400.0, 600.0, 1000.0];
+  // 12+12); 320…800 — ширины бывшего pleat_label_layout_test; 1000 —
+  // широкий экран.
+  final widths = [264.0, 320.0, 360.0, 400.0, 600.0, 800.0, 1000.0];
 
   group('число складок на рисунке = N результата', () {
     for (final (name, shape, values, r) in [
@@ -304,23 +307,56 @@ void main() {
   });
 
   group('у конуса два кольца', () {
-    test('низ — сплошной с гофрой, верх — штриховой; оба подписаны', () {
+    test('низ — сплошной, верх — штриховой; оба с гофрой и подписаны', () {
+      final n = rCone.pleatCount!;
+      final h = rCone.pleatHeight!;
+      for (final w in widths) {
+        final g = topViewGeometry(
+            shape: FilterShape.cone, values: coneVals, result: rCone, width: w);
+        expect(g.rings, hasLength(2));
+        final low = g.rings.singleWhere((r) => r.tag == 'низ');
+        final high = g.rings.singleWhere((r) => r.tag == 'верх');
+        expect(low.dashed, isFalse);
+        expect(high.dashed, isTrue);
+        // Одно и то же N на обоих кольцах: вершина + корень на складку.
+        expect(low.zigzag, hasLength(2 * n), reason: '$w: низ');
+        expect(high.zigzag, hasLength(2 * n), reason: '$w: верх');
+        // D_верх > D_низ — верхнее кольцо больше нижнего.
+        expect(high.outer.width, greaterThan(low.outer.width));
+        // Внутренний контур верха = D_верх − 2·H (H из результата ядра),
+        // в тех же пропорциях, что наружный D_верх.
+        expect(high.inner!.width / high.outer.width,
+            closeTo((338 - 2 * h) / 338, 1e-9),
+            reason: '$w: D_in_верх ≠ D_верх − 2·pleatHeight');
+        expect(g.labels.keys, containsAll(['низ', 'верх']));
+        expect(g.texts['dOutTop'], 'D_верх = 338');
+        expect(g.texts['dOutBottom'], 'D_низ = 225');
+        expect(g.texts['dInBottom'], 'D_in_низ = 135.47');
+        // D_in_верх числом не подписывается: ядро его не выдаёт.
+        expect(g.texts.values.where((t) => t.contains('D_in_верх')), isEmpty);
+      }
+    });
+
+    test('нет расчёта — верх только наружным контуром, без гофры', () {
       final g = topViewGeometry(
-          shape: FilterShape.cone, values: coneVals, result: rCone, width: 360);
-      expect(g.rings, hasLength(2));
-      final low = g.rings.singleWhere((r) => r.tag == 'низ');
+          shape: FilterShape.cone, values: coneVals, width: 360);
       final high = g.rings.singleWhere((r) => r.tag == 'верх');
-      expect(low.dashed, isFalse);
-      expect(low.pleated, isTrue);
-      expect(high.dashed, isTrue);
-      // D_верх > D_низ — верхнее кольцо больше нижнего.
-      expect(high.outer.width, greaterThan(low.outer.width));
-      // D_in_верх ядро не отдаёт — внутреннего контура верха нет.
       expect(high.inner, isNull);
-      expect(g.labels.keys, containsAll(['низ', 'верх']));
-      expect(g.texts['dOutTop'], 'D_верх = 338');
-      expect(g.texts['dOutBottom'], 'D_низ = 225');
-      expect(g.texts['dInBottom'], 'D_in_низ = 135.47');
+      expect(high.pleated, isFalse);
+    });
+
+    test('D_верх − 2·H ≤ 0 — верх только наружным контуром, без ошибки', () {
+      // H = pleatHeight ≈ 44.8 мм, D_верх = 80 → D_верх − 2·H < 0.
+      final g = topViewGeometry(
+          shape: FilterShape.cone,
+          values: {...coneVals}..['dOutTop'] = 80.0,
+          result: rCone,
+          width: 360);
+      expect(rCone.pleatHeight! * 2, greaterThan(80));
+      final high = g.rings.singleWhere((r) => r.tag == 'верх');
+      expect(high.inner, isNull);
+      expect(high.pleated, isFalse);
+      expect(g.red, isEmpty);
     });
 
     test('цилиндр и овал — одно кольцо', () {
@@ -485,6 +521,18 @@ void main() {
                       '${entries[i].value} × ${entries[j].value}');
             }
           }
+          // Подписи не заходят на зигзаг ни одного кольца.
+          for (final ring in g.rings.where((r) => r.pleated)) {
+            var zz = Rect.fromPoints(ring.zigzag[0], ring.zigzag[1]);
+            for (final p in ring.zigzag.skip(2)) {
+              zz = zz.expandToInclude(Rect.fromPoints(p, p));
+            }
+            for (final e in entries) {
+              expect(e.value.overlaps(zz), isFalse,
+                  reason: '${e.key} ${e.value} наезжает на зигзаг '
+                      '«${ring.tag}» $zz');
+            }
+          }
           // Выноски ведут к своим подписям.
           for (final e in g.leaders.entries) {
             final label = g.labels[e.key]!;
@@ -568,6 +616,34 @@ void main() {
             isEmpty);
       });
     }
+
+    testWidgets('тап по верхнему кольцу конуса — поле D_верх', (tester) async {
+      tester.view.physicalSize = const Size(400, 1600);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final tapped = <String>[];
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: CartridgeDiagram(
+              shape: FilterShape.cone,
+              values: coneVals,
+              result: rCone,
+              onDimensionTap: tapped.add,
+            ),
+          ),
+        ),
+      ));
+      final g = topViewGeometry(
+          shape: FilterShape.cone, values: coneVals, result: rCone, width: 400);
+      final high = g.rings.singleWhere((r) => r.tag == 'верх');
+      // Середина полосы верхнего кольца, слева вверху — там нет подписей.
+      final r = (high.outer.width + high.inner!.width) / 4;
+      const a = 200 * 3.141592653589793 / 180;
+      final at = high.outer.center + Offset(r * cos(a), r * sin(a));
+      await tester.tapAt(tester.getTopLeft(find.byKey(kTopCanvasKey)) + at);
+      expect(tapped, ['dOutTop']);
+    });
 
     testWidgets('метки «низ»/«верх» конуса не интерактивны', (tester) async {
       for (final key in ['низ', 'верх']) {

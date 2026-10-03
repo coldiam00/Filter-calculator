@@ -704,8 +704,8 @@ Map<String, Rect> sectionLabelRects({
     ).layout(size).labels.map((k, v) => MapEntry(k, v.$2));
 
 /// Кольцо на виде сверху (#194): наружный контур, внутренний (если
-/// известен) и вид линии. У конуса два кольца: низ — сплошной, верх —
-/// штриховой.
+/// известен), вид линии и ход гофры. У конуса два кольца: низ — сплошной,
+/// верх — штриховой.
 class TopRing {
   /// Подпись кольца: «низ» / «верх» у конуса, иначе пусто.
   final String tag;
@@ -719,16 +719,20 @@ class TopRing {
   /// Штриховая линия (верх конуса).
   final bool dashed;
 
-  /// На кольце — ход гофры.
-  final bool pleated;
+  /// Ход гофры: вершина, корень, вершина, корень … (по одной паре на
+  /// складку); пусто — N неизвестно или нет внутреннего контура.
+  final List<Offset> zigzag;
 
   const TopRing({
     required this.tag,
     required this.outer,
     required this.inner,
     required this.dashed,
-    required this.pleated,
+    required this.zigzag,
   });
+
+  /// На кольце — ход гофры.
+  bool get pleated => zigzag.isNotEmpty;
 }
 
 /// Геометрия вида сверху: единая для paint, хит-теста и тестов.
@@ -901,7 +905,7 @@ class _TopPainter extends _DiagramPainter {
     // Полуоси наружного (rx, ry) и внутреннего (irx, iry) контуров кольца
     // с гофрой; у конуса — нижнее кольцо, верхнее — rTop.
     double rx, ry, irx, iry;
-    double? rTop;
+    double? rTop, irTop;
     switch (shape) {
       case FilterShape.cylinder:
         rx = ry = drawW / 2;
@@ -916,6 +920,16 @@ class _TopPainter extends _DiagramPainter {
         rTop = dMax == 0 ? drawW / 2 : s * dTop;
         final k = dBot == 0 ? 0.5 : (v('dInBottom') / dBot).clamp(0.05, 1.0);
         irx = iry = rx * k;
+        // Внутренний контур верха — по модели ядра: глубина гофры по
+        // высоте постоянна, H = (D_низ − D_in_низ)/2 (calculator.dart:557,
+        // Excel «Конус_β!D30»), H = result.pleatHeight. Отсюда для рисунка
+        // D_in_верх = D_верх − 2·H; числом не подписывается — ядро его не
+        // выдаёт. Нет H или D_верх − 2·H ≤ 0 — верх только наружным
+        // контуром, без гофры (ошибки показывает ядро, не рисунок).
+        final h = result?.pleatHeight;
+        if (h != null && dMax > 0 && dTop - 2 * h > 0) {
+          irTop = s * (dTop - 2 * h);
+        }
       case FilterShape.oval:
         final a = v('aOut'), b = v('bOut');
         final ratio = clampToCorridor((a <= 0 || b <= 0) ? 1.0 : a / b);
@@ -1040,24 +1054,36 @@ class _TopPainter extends _DiagramPainter {
       for (final p in [wIn.$1, wIn.$2]) (p, p - unit(p - c) * 7),
     ];
 
-    // Кольца.
+    // Кольца. Верх конуса — то же N, складки по кругу через равные углы.
+    final topZigzag = <Offset>[];
+    if (rTop != null && irTop != null && n != null && n > 0) {
+      for (var k = 0; k < n; k++) {
+        final a = -math.pi / 2 + 2 * math.pi * k / n;
+        final b = a + math.pi / n;
+        topZigzag
+          ..add(c + Offset(rTop * math.cos(a), rTop * math.sin(a)))
+          ..add(c + Offset(irTop * math.cos(b), irTop * math.sin(b)));
+      }
+    }
     final rings = <TopRing>[
       TopRing(
         tag: shape == FilterShape.cone ? 'низ' : '',
         outer: Rect.fromCenter(center: c, width: 2 * rx, height: 2 * ry),
         inner: Rect.fromCenter(center: c, width: 2 * irx, height: 2 * iry),
         dashed: false,
-        pleated: peaks.isNotEmpty,
+        zigzag: [
+          for (var k = 0; k < peaks.length; k++) ...[peaks[k], roots[k]],
+        ],
       ),
-      // Верх конуса: только наружный контур D_верх — D_in_верх ядро не
-      // отдаёт, а досчитывать его в UI нельзя (#194).
       if (rTop != null)
         TopRing(
           tag: 'верх',
           outer: Rect.fromCenter(center: c, width: 2 * rTop, height: 2 * rTop),
-          inner: null,
+          inner: irTop == null
+              ? null
+              : Rect.fromCenter(center: c, width: 2 * irTop, height: 2 * irTop),
           dashed: true,
-          pleated: false,
+          zigzag: topZigzag,
         ),
     ];
 
@@ -1208,6 +1234,14 @@ class _TopPainter extends _DiagramPainter {
       }
     }
     if ((pos - g.tDot).distance <= 12) return 'thickness';
+    // Верхнее кольцо конуса (контур D_верх и его гофра) — к полю D_верх.
+    if (g.rings.length > 1) {
+      final top = g.rings[1];
+      final r = (pos - g.center).distance;
+      final rOut = top.outer.width / 2;
+      final rIn = (top.inner?.width ?? top.outer.width) / 2;
+      if (r >= rIn - 4 && r <= rOut + 4) return 'dOutTop';
+    }
     return null;
   }
 
@@ -1232,28 +1266,27 @@ class _TopPainter extends _DiagramPainter {
         fill);
 
     // Ход гофры: вершина → корень → следующая вершина …, замкнуто.
-    if (g.peaks.isNotEmpty) {
-      final path = Path()..moveTo(g.peaks.first.dx, g.peaks.first.dy);
-      for (var k = 0; k < g.peaks.length; k++) {
-        final next = g.peaks[(k + 1) % g.peaks.length];
-        path
-          ..lineTo(g.roots[k].dx, g.roots[k].dy)
-          ..lineTo(next.dx, next.dy);
+    // Верх конуса — штрихом, как и его контуры.
+    final pleatPaint = Paint()
+      ..color = scheme.primary
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = g.dense ? 0.6 : 1.0;
+    for (final ring in g.rings.where((r) => r.pleated)) {
+      final path = Path()..addPolygon(ring.zigzag, true);
+      if (ring.dashed) {
+        _drawDashed(canvas, path, pleatPaint, dash: 3, gap: 3);
+      } else {
+        canvas.drawPath(path, pleatPaint);
       }
-      canvas.drawPath(
-          path,
-          Paint()
-            ..color = scheme.primary
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = g.dense ? 0.6 : 1.0);
     }
 
     for (final ring in g.rings) {
-      if (ring.dashed) {
-        _drawDashed(canvas, Path()..addOval(ring.outer), outline);
-      } else {
-        canvas.drawOval(ring.outer, outline);
-        if (ring.inner != null) canvas.drawOval(ring.inner!, outline);
+      for (final oval in [ring.outer, if (ring.inner != null) ring.inner!]) {
+        if (ring.dashed) {
+          _drawDashed(canvas, Path()..addOval(oval), outline);
+        } else {
+          canvas.drawOval(oval, outline);
+        }
       }
     }
 

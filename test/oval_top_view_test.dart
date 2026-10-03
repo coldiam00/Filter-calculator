@@ -6,8 +6,10 @@ import 'package:flutter_test/flutter_test.dart';
 /// #119, часть 2, раздел C: вид сверху овала — раскладка подписей (внутри
 /// холста, попарно без пересечений), тап по каждой из четырёх осей ведёт в
 /// своё поле, подсветка ошибочных осей доходит до реальных размерных линий.
+/// С #194 вид сверху общий для всех форм (с ходом гофры), высота холста —
+/// из раскладки по ширине.
 void main() {
-  const topSize = Size(360, 160); // высота холста вида сверху в CartridgeDiagram
+  const topWidth = 360.0; // ширина холста вида сверху в проверках геометрии
 
   const dfo = {
     'aOut': 365.0, 'bOut': 289.0, 'aIn': 288.8, 'bIn': 212.8,
@@ -55,13 +57,14 @@ void main() {
     for (final w in widths) {
       for (final c in cases.entries) {
         test('${c.key}, ${w.toInt()}пт', () {
-          final rects = ovalTopLabelRects(
+          final g = topViewGeometry(
+            shape: FilterShape.oval,
             values: c.value.$1,
-            size: Size(w, topSize.height),
+            width: w,
             focusedKey: c.value.$2,
             errorKeys: c.value.$3,
           );
-          expectLabelsFit(rects, Size(w, topSize.height), c.key);
+          expectLabelsFit(g.labels, g.size, c.key);
         });
       }
     }
@@ -86,10 +89,11 @@ void main() {
       final keys = errorDimensionKeys(r, FilterShape.oval);
       expect(keys, containsAll(['aOut', 'bOut']));
       // Каждому ключу ошибки соответствует реальная размерная линия.
-      final rects = ovalTopLabelRects(
+      final rects = topViewGeometry(
+          shape: FilterShape.oval,
           values: {'aOut': 289.0, 'bOut': 365.0, 'aIn': 212.8, 'bIn': 288.8},
-          size: topSize,
-          errorKeys: keys);
+          width: topWidth,
+          errorKeys: keys).labels;
       for (final k in keys) {
         expect(rects.containsKey(k), isTrue, reason: 'ключ $k без линии');
       }
@@ -107,10 +111,11 @@ void main() {
       final keys = errorDimensionKeys(r, FilterShape.oval);
       expect(keys, containsAll(['aOut', 'bOut', 'aIn', 'bIn']));
       // Каждый ключ имеет реальную размерную линию вида сверху.
-      final rects = ovalTopLabelRects(
+      final rects = topViewGeometry(
+          shape: FilterShape.oval,
           values: {'aOut': 365.0, 'bOut': 289.0, 'aIn': 288.8, 'bIn': 0.0},
-          size: topSize,
-          errorKeys: keys);
+          width: topWidth,
+          errorKeys: keys).labels;
       for (final k in keys) {
         expect(rects.containsKey(k), isTrue, reason: 'ключ $k без линии');
       }
@@ -118,6 +123,18 @@ void main() {
   });
 
   group('тап по каждой оси вида сверху ведёт в своё поле', () {
+    final rDfo = FilterCalculator.calculate(const CalcInputs(
+      shape: FilterShape.oval,
+      mode: CalcMode.byBeta,
+      height: 660,
+      capsHeight: 26,
+      aOut: 365,
+      bOut: 289,
+      aIn: 288.8,
+      bIn: 212.8,
+      beta: 7,
+    ));
+
     Future<void> pumpOval(
       WidgetTester tester, {
       required void Function(String) onTap,
@@ -130,17 +147,7 @@ void main() {
           body: CartridgeDiagram(
             shape: FilterShape.oval,
             values: dfo,
-            result: FilterCalculator.calculate(const CalcInputs(
-              shape: FilterShape.oval,
-              mode: CalcMode.byBeta,
-              height: 660,
-              capsHeight: 26,
-              aOut: 365,
-              bOut: 289,
-              aIn: 288.8,
-              bIn: 212.8,
-              beta: 7,
-            )),
+            result: rDfo,
             onDimensionTap: onTap,
           ),
         ),
@@ -152,13 +159,14 @@ void main() {
       testWidgets(key, (tester) async {
         final tapped = <String>[];
         await pumpOval(tester, onTap: tapped.add);
-        final rect = ovalTopLabelRects(
-            values: dfo, size: const Size(400, 160))[key]!;
-        // Вид сверху — единственный CustomPaint высотой 160 (сечение 190,
-        // гофра 150; Material Scaffold-а — полный лист).
-        final finder = find.byWidgetPredicate(
-            (w) => w is CustomPaint && w.size.height == 160);
-        final origin = tester.getTopLeft(finder);
+        final rect = topViewGeometry(
+            shape: FilterShape.oval,
+            values: dfo,
+            width: 400,
+            result: rDfo)
+            .labels[key]!;
+        // Холст вида сверху — по ключу (#194: высота из раскладки).
+        final origin = tester.getTopLeft(find.byKey(kTopCanvasKey));
         await tester.tapAt(origin + rect.center);
         expect(tapped, [key]);
       });
