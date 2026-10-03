@@ -1,8 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:path_provider/path_provider.dart';
 
+import 'data/app_data_dir.dart';
 import 'data/card_catalog.dart';
 import 'data/card_migration.dart';
 import 'data/catalog_store.dart';
@@ -50,7 +50,10 @@ MaterialApp buildFilterCalculatorApp() => MaterialApp(
     );
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  /// Проверка папки данных при запуске (#189); подменяется в тестах.
+  final Future<String?> Function() dataDirCheck;
+
+  const HomeScreen({super.key, this.dataDirCheck = checkAppDataDirectory});
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -80,6 +83,10 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    // #189: папка данных не создаётся или не принимает запись (Windows,
+    // программу скопировали туда, где писать нельзя) — сообщение при
+    // запуске. Молча работать без сохранения нельзя.
+    widget.dataDirCheck().then(_showDataDirProblem);
     // #104: битый рабочий файл справочника/базы не роняет старт
     // (CatalogStore отступает на заводской слой), но пользователь обязан
     // увидеть понятное сообщение, а не молча опустевший список.
@@ -88,7 +95,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _settings.load();
     // #80: одноразовая миграция типоразмеров → карточки и удаление
     // истории — ДО первой загрузки базы.
-    getApplicationDocumentsDirectory()
+    appDataDirectory()
         .then((docs) => migrateToCardsOnFirstRun(
               sizesFileLoader: () async =>
                   File('${docs.path}/$kSizesWorkingFile'),
@@ -100,6 +107,26 @@ class _HomeScreenState extends State<HomeScreen> {
             ))
         .then((_) => _cards.load())
         .then((_) => _showLoadErrorsIfNeeded());
+  }
+
+  /// Сообщение «папка данных недоступна» (#189): диалог, а не снекбар —
+  /// без записи теряется всё, что пользователь сделает дальше.
+  void _showDataDirProblem(String? problem) {
+    // Асинхронный колбэк — не внутри build, диалог можно открыть сразу.
+    if (problem == null || !mounted) return;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Данные не будут сохраняться'),
+        content: SingleChildScrollView(child: Text(problem)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Понятно'),
+          ),
+        ],
+      ),
+    );
   }
 
   /// Сводные сообщения о рабочих файлах справочников (#104 — чтение,

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
-import 'package:share_plus/share_plus.dart';
 
+import '../share/file_delivery.dart';
 import 'legend.dart';
 
 /// Название приложения — как в сторах (docs/store/listing.md) и в
@@ -32,8 +32,12 @@ class _AboutScreenState extends State<AboutScreen> {
   /// package_info_plus (#131): жёсткого литерала версии в UI нет.
   late final Future<PackageInfo> _info = PackageInfo.fromPlatform();
 
+  /// Android — «Поделиться»; Windows — ссылка в буфер обмена (#189).
   Future<void> _shareProgram() async {
-    await Share.share('$kAppStoreName: $kRuStoreAppUrl');
+    final delivery = await deliverTextToClipboard(
+        text: '$kAppStoreName: $kRuStoreAppUrl',
+        copiedMessage: 'Ссылка на программу скопирована в буфер обмена');
+    if (mounted) showFileDeliveryResult(context, delivery);
   }
 
   @override
@@ -65,7 +69,9 @@ class _AboutScreenState extends State<AboutScreen> {
           child: FilledButton.tonalIcon(
             onPressed: _shareProgram,
             icon: const Icon(Icons.ios_share),
-            label: const Text('Поделиться программой'),
+            label: Text(currentFileDeliveryMode == FileDeliveryMode.save
+                ? 'Скопировать ссылку на программу'
+                : 'Поделиться программой'),
           ),
         ),
         const SizedBox(height: 16),

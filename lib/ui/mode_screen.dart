@@ -4,8 +4,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../data/card_exchange.dart';
 import '../data/catalog_store.dart';
@@ -15,6 +13,7 @@ import '../data/param_bus.dart';
 import '../data/product_card.dart';
 import '../data/size_photo_store.dart';
 import '../engine/calculator.dart';
+import '../share/file_delivery.dart';
 import '../share/report.dart';
 import '../theme.dart';
 import 'cartridge_diagram.dart';
@@ -697,11 +696,18 @@ class _ModeScreenState extends State<ModeScreen>
           ListTile(
             leading: const Icon(Icons.text_snippet_outlined),
             title: const Text('Текстовая сводка'),
+            // #189: на Windows сводка уходит в буфер обмена.
+            subtitle: currentFileDeliveryMode == FileDeliveryMode.save
+                ? const Text('Скопировать в буфер обмена')
+                : null,
             onTap: () => Navigator.pop(ctx, 'text'),
           ),
           ListTile(
             leading: const Icon(Icons.picture_as_pdf_outlined),
             title: const Text('PDF-отчёт'),
+            subtitle: currentFileDeliveryMode == FileDeliveryMode.save
+                ? const Text('Сохранить как…')
+                : null,
             onTap: () => Navigator.pop(ctx, 'pdf'),
           ),
         ]),
@@ -711,8 +717,10 @@ class _ModeScreenState extends State<ModeScreen>
     // #104: шаринг и запись временного PDF могут отказать (нет места,
     // сбой плагина) — понятное сообщение вместо непойманной ошибки.
     try {
-      if (choice == 'text') await report.shareText();
-      if (choice == 'pdf') await report.sharePdf();
+      final delivery = choice == 'text'
+          ? await report.shareText()
+          : await report.sharePdf();
+      if (mounted) showFileDeliveryResult(context, delivery);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -868,13 +876,12 @@ class _ModeScreenState extends State<ModeScreen>
       }
       final bytes = await compute(buildExchangeArchiveTask,
           (<Map<String, dynamic>>[c.toJson()], photoPaths));
-      final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/card_'
-          '${DateTime.now().millisecondsSinceEpoch}'
-          '.$kExchangeFileExtension');
-      await file.writeAsBytes(bytes);
-      await Share.shareXFiles([XFile(file.path)],
-          text: 'Карточка «${c.name}»');
+      final delivery = await deliverFile(
+          bytes: bytes,
+          fileName: 'card_${DateTime.now().millisecondsSinceEpoch}'
+              '.$kExchangeFileExtension',
+          shareText: 'Карточка «${c.name}»');
+      if (mounted) showFileDeliveryResult(context, delivery);
     } catch (e) {
       if (mounted) _showCardError('Ошибка экспорта: $e');
     }
@@ -1273,29 +1280,37 @@ class _ModeScreenState extends State<ModeScreen>
     );
   }
 
+  /// Выбор источника фото на телефоне: камера или галерея.
+  Future<ImageSource?> _askPhotoSource() => showModalBottomSheet<ImageSource>(
+        context: context,
+        builder: (ctx) => SafeArea(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            ListTile(
+              leading: const Icon(Icons.photo_camera_outlined),
+              title: const Text('Снять на камеру'),
+              onTap: () => Navigator.pop(ctx, ImageSource.camera),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Выбрать из галереи'),
+              onTap: () => Navigator.pop(ctx, ImageSource.gallery),
+            ),
+          ]),
+        ),
+      );
+
   /// BottomSheet выбора источника → съёмка/галерея → файл в хранилище,
   /// имя — в черновик (#80): закрепление за карточкой — при «Сохранить».
   Future<void> _addPhoto() async {
     final photoStore = widget.sizePhotos;
     if (photoStore == null) return;
     final picker = ImagePicker();
-    final source = await showModalBottomSheet<ImageSource>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          ListTile(
-            leading: const Icon(Icons.photo_camera_outlined),
-            title: const Text('Снять на камеру'),
-            onTap: () => Navigator.pop(ctx, ImageSource.camera),
-          ),
-          ListTile(
-            leading: const Icon(Icons.photo_library_outlined),
-            title: const Text('Выбрать из галереи'),
-            onTap: () => Navigator.pop(ctx, ImageSource.gallery),
-          ),
-        ]),
-      ),
-    );
+    // #189: на Windows камеры нет — сразу диалог выбора файлов изображений
+    // (тот же pickMultiImage, что у галереи; дальше та же обработка:
+    // пережатие, миниатюра).
+    final source = defaultTargetPlatform == TargetPlatform.windows
+        ? ImageSource.gallery
+        : await _askPhotoSource();
     if (source == null) return;
     // Отказ в разрешении/отмена выбора → null/пусто, без краха (#61).
     // #77: нативное сжатие ещё в пикере (константы SizePhotoStore, З2).
@@ -1446,7 +1461,9 @@ class _ModeScreenState extends State<ModeScreen>
           ),
           // Экспорт одной карточки файлом (#106 ч.2).
           IconButton(
-            tooltip: 'Поделиться карточкой (файл .fcards)',
+            tooltip: currentFileDeliveryMode == FileDeliveryMode.save
+                ? 'Сохранить карточку (файл .fcards)'
+                : 'Поделиться карточкой (файл .fcards)',
             onPressed: selected == null ? null : _exportSelectedCard,
             icon: const Icon(Icons.ios_share),
           ),
@@ -1937,7 +1954,11 @@ class _ModeScreenState extends State<ModeScreen>
                 child: FilledButton.icon(
                   onPressed: result == null ? null : _share,
                   icon: const Icon(Icons.share_outlined),
-                  label: const Text('Поделиться'),
+                  // #189: на Windows не «Поделиться», а сохранение/буфер.
+                  label: Text(
+                      currentFileDeliveryMode == FileDeliveryMode.save
+                          ? 'Экспорт'
+                          : 'Поделиться'),
                 ),
               ),
             ]),

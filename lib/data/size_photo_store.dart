@@ -1,6 +1,6 @@
 /// Файловое хранилище фотографий типоразмеров (#61).
 ///
-/// Фото живут в подпапке `size_photos/` документов приложения, в записях
+/// Фото живут в подпапке `size_photos/` папки данных приложения, в записях
 /// [CartridgeSize.photos] хранятся только имена файлов. При сохранении
 /// снимок ужимается: длинная сторона ≤ 1920px, JPEG ~80% — библиотека
 /// не раздувается. Всё локально, офлайн.
@@ -11,7 +11,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:image/image.dart' as img;
-import 'package:path_provider/path_provider.dart';
+
+import 'app_data_dir.dart';
 
 /// Генератор случайной части имён файлов (#106): модульный.
 final _nameRng = math.Random();
@@ -50,10 +51,10 @@ class SizePhotoStore {
   SizePhotoStore({required Future<Directory> Function() dirLoader})
       : _dirLoader = dirLoader;
 
-  /// Продакшн: `<документы приложения>/size_photos/`.
+  /// Продакшн: `<папка данных приложения>/size_photos/`.
   factory SizePhotoStore.production() => SizePhotoStore(
         dirLoader: () async => Directory(
-            '${(await getApplicationDocumentsDirectory()).path}/size_photos'),
+            '${(await appDataDirectory()).path}/size_photos'),
       );
 
   Future<Directory> _dir() async {

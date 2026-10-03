@@ -272,33 +272,41 @@ Future<CardImportReport> mergeCardExchange({
       .map((e) => ProductCard.fromJson(e as Map<String, dynamic>))
       .toList();
 
+  // Снимок пригоден к записи, только если он целый И его имя — базовое
+  // имя файла (#189): имя попадает в путь записи дословно, а на Windows
+  // разделителем служит и «\», и «C:\…» — абсолютный путь. Проверка
+  // стоит в точке записи, а не только в разборе архива: что бы ни пришло
+  // в bundle, запись не выходит за photosDir.
+  bool usable(String p) =>
+      !bundle.brokenPhotos.contains(p) &&
+      _isSafePhotoName(p) &&
+      bundle.photos.containsKey(p);
+
   for (final raw in bundle.cards) {
     // Битые/отсутствующие снимки отрезаются до сравнения и записи.
-    final incoming = raw.photos.any((p) => bundle.brokenPhotos.contains(p))
-        ? raw.copyWith(
-            photos: raw.photos
-                .where((p) => !bundle.brokenPhotos.contains(p))
-                .toList())
+    final incoming = raw.photos.any((p) => !usable(p))
+        ? raw.copyWith(photos: raw.photos.where(usable).toList())
         : raw;
     report.missingPhotos +=
         raw.photos.length - incoming.photos.length;
     if (incoming.shapeEnum == null) report.unavailable++;
 
+    // Имя занято: в size_photos или среди уже распределённых этим
+    // импортом. Без учёта регистра (#189): на Windows «A.jpg» и «a.jpg» —
+    // один файл, второй снимок молча затёр бы первый.
+    bool taken(String name) =>
+        photoBytes.keys.any((k) => k.toLowerCase() == name.toLowerCase()) ||
+        File('${photosDir.path}/$name').existsSync();
+
     String newPhotoName(String archiveName) {
       // Имя свободно в size_photos → сохраняем; занято (другой
       // снимок с таким именем) → суффикс. Свои уже распределённые
       // имена тоже заняты.
-      if (!photoBytes.containsKey(archiveName) &&
-          !File('${photosDir.path}/$archiveName').existsSync()) {
-        return archiveName;
-      }
+      if (!taken(archiveName)) return archiveName;
       final stem = archiveName.replaceAll(RegExp(r'\.jpg$'), '');
       for (var i = 2;; i++) {
         final candidate = '${stem}_$i.jpg';
-        if (!photoBytes.containsKey(candidate) &&
-            !File('${photosDir.path}/$candidate').existsSync()) {
-          return candidate;
-        }
+        if (!taken(candidate)) return candidate;
       }
     }
 

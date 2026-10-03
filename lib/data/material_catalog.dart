@@ -1,19 +1,19 @@
 /// Справочник материалов приложения: [CatalogStore]<[FilterMaterial]>,
-/// настроенный на заводской asset и рабочий файл в документах.
+/// настроенный на заводской asset и рабочий файл в папке данных.
 library;
 
 import 'dart:io';
 
 import 'package:flutter/services.dart' show rootBundle;
-import 'package:path_provider/path_provider.dart';
 
+import 'app_data_dir.dart';
 import 'catalog_store.dart';
 import 'material.dart';
 
 /// Заводской asset справочника материалов (только чтение).
 const kMaterialsFactoryAsset = 'assets/materials_factory.json';
 
-/// Имя рабочего файла в каталоге документов приложения.
+/// Имя рабочего файла в папке данных приложения (app_data_dir.dart).
 const kMaterialsWorkingFile = 'materials.json';
 
 /// Создаёт справочник материалов с продакшн-путями.
@@ -21,7 +21,7 @@ const kMaterialsWorkingFile = 'materials.json';
 CatalogStore<FilterMaterial> createMaterialCatalog() => CatalogStore(
       factoryLoader: () => rootBundle.loadString(kMaterialsFactoryAsset),
       workingFileLoader: () async => File(
-          '${(await getApplicationDocumentsDirectory()).path}/$kMaterialsWorkingFile'),
+          '${(await appDataDirectory()).path}/$kMaterialsWorkingFile'),
       fromJson: FilterMaterial.fromJson,
       toJson: (m) => m.toJson(),
       nameOf: (m) => m.name,

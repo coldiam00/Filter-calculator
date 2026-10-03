@@ -4,14 +4,13 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../data/card_exchange.dart';
 import '../data/catalog_store.dart';
 import '../data/product_card.dart';
 import '../data/size_photo_store.dart';
 import '../engine/calculator.dart';
+import '../share/file_delivery.dart';
 import 'fields.dart';
 
 /// Экран «База» (#80): список карточек продукта с миниатюрами фото.
@@ -76,8 +75,9 @@ class BaseScreenState extends State<BaseScreen> {
 
   /// Экспорт всей базы в файл обмена (#106 ч.2): видимые карточки
   /// (скрытые не выгружаются) + только их снимки. Архив пишется во
-  /// временный каталог и сразу уходит в «Поделиться» — атомарность
-  /// там ничего не защищает, обрыв = неудавшийся экспорт.
+  /// временный каталог и сразу уходит в «Поделиться» (Windows — сразу в
+  /// «Сохранить как», #189) — атомарность там ничего не защищает, обрыв =
+  /// неудавшийся экспорт.
   Future<void> _exportBase() async {
     try {
       final cards = widget.cards.items;
@@ -91,13 +91,12 @@ class BaseScreenState extends State<BaseScreen> {
       final bytes = await compute(buildExchangeArchiveTask,
           (<Map<String, dynamic>>[for (final c in cards) c.toJson()],
               photoPaths));
-      final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/cards_'
-          '${DateTime.now().millisecondsSinceEpoch}'
-          '.$kExchangeFileExtension');
-      await file.writeAsBytes(bytes);
-      await Share.shareXFiles([XFile(file.path)],
-          text: 'База карточек (${cards.length})');
+      final delivery = await deliverFile(
+          bytes: bytes,
+          fileName: 'cards_${DateTime.now().millisecondsSinceEpoch}'
+              '.$kExchangeFileExtension',
+          shareText: 'База карточек (${cards.length})');
+      if (mounted) showFileDeliveryResult(context, delivery);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)

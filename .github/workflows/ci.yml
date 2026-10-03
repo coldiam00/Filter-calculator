@@ -106,3 +106,90 @@ jobs:
           files: |
             build/app/outputs/flutter-apk/app-release.apk
             build/app/outputs/bundle/release/app-release.aab
+
+  build-windows:
+    name: Build Windows
+    runs-on: windows-latest
+    needs: analyze-and-test
+    # Как build-apk (#189): из main (после мержа PR), по тегам релизов и
+    # вручную (workflow_dispatch)
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    permissions:
+      contents: write # загрузка в GitHub Release по тегу
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.47.0"
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build windows --release
+      # Версия — единственный источник pubspec.yaml (version: X.Y.Z+BUILD)
+      - name: Version from pubspec.yaml
+        id: ver
+        shell: bash
+        run: |
+          full=$(grep -E '^version:' pubspec.yaml | head -1 | awk '{print $2}')
+          echo "version=${full%%+*}" >> "$GITHUB_OUTPUT"
+          echo "build=${full#*+}" >> "$GITHUB_OUTPUT"
+          echo "pubspec version: $full"
+      # Есть ли ISCC на образе — проверяется, а не предполагается: сначала
+      # PATH и стандартные папки Inno Setup 6, иначе choco install innosetup.
+      - name: Locate Inno Setup (ISCC)
+        id: iscc
+        shell: pwsh
+        run: |
+          $found = $null
+          $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+          if ($cmd) { $found = $cmd.Source }
+          if (-not $found) {
+            foreach ($p in @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+                             "$env:ProgramFiles\Inno Setup 6\ISCC.exe")) {
+              if (Test-Path $p) { $found = $p; break }
+            }
+          }
+          if ($found) {
+            Write-Host "ISCC найден на образе: $found"
+          } else {
+            Write-Host "ISCC на образе нет — choco install innosetup"
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            foreach ($p in @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+                             "$env:ProgramFiles\Inno Setup 6\ISCC.exe")) {
+              if (Test-Path $p) { $found = $p; break }
+            }
+            if (-not $found) { Write-Error "ISCC не найден и после choco install"; exit 1 }
+            Write-Host "ISCC установлен: $found"
+          }
+          "path=$found" >> $env:GITHUB_OUTPUT
+      - name: Build installer (setup.exe)
+        shell: pwsh
+        run: |
+          & "${{ steps.iscc.outputs.path }}" "/DAppVersion=${{ steps.ver.outputs.version }}" "/DAppBuild=${{ steps.ver.outputs.build }}" windows\installer\setup.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      # Архив «распаковал и запустил»: папка Release целиком; base\ с данными
+      # появится рядом с .exe при первом запуске.
+      - name: Zip Release folder
+        shell: pwsh
+        run: |
+          Compress-Archive -Path build\windows\x64\runner\Release\* -DestinationPath "build\installer\filter-calculator-${{ steps.ver.outputs.version }}-windows.zip"
+          Get-ChildItem build\installer | Format-Table Name, Length
+      # Некритично, как у APK: релиз ниже берёт файлы из build/.
+      - uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: filter-calculator-windows
+          retention-days: 3
+          path: |
+            build/installer/filter-calculator-${{ steps.ver.outputs.version }}-setup.exe
+            build/installer/filter-calculator-${{ steps.ver.outputs.version }}-windows.zip
+      - name: Upload to Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "${{ github.ref_name }}"
+          generate_release_notes: true
+          files: |
+            build/installer/filter-calculator-${{ steps.ver.outputs.version }}-setup.exe
+            build/installer/filter-calculator-${{ steps.ver.outputs.version }}-windows.zip
