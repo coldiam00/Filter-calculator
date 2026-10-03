@@ -399,21 +399,26 @@ void main() {
     List<ProductCard> pcCards() =>
         [testCard('ФВ-450', id: 'c1'), testCard('Новая с ПК', id: 'n1')];
 
-    testWidgets('старый файл без scope и файл одной карточки — строки нет',
-        (tester) async {
+    testWidgets('старый файл без scope — строки нет', (tester) async {
       final s = await seedDevice(tester);
       await pumpBase(tester, s);
       await startImport(tester, fileOf(pcCards()));
       await waitImportResult(tester);
-      expect(find.textContaining('Импорт: '), findsOneWidget);
+      expect(find.text('Импорт: добавлено 1, без изменений 1'), findsOneWidget);
       expect(find.textContaining('На этом устройстве есть'), findsNothing,
           reason: 'старый файл: что выгружено — неизвестно');
       expect(find.text('Посмотреть'), findsNothing);
+      await drainIo(tester, stores: [s]);
+    });
 
+    testWidgets('файл одной карточки — строки нет', (tester) async {
+      final s = await seedDevice(tester);
+      await pumpBase(tester, s);
       await startImport(tester,
           fileOf([testCard('Ещё одна', id: 'n2')], scope: ExchangeScope.card));
       await waitImportResult(tester);
-      expect(find.textContaining('добавлено 1'), findsOneWidget);
+      expect(s.items.map((c) => c.id), contains('n2'));
+      expect(find.text('Импорт: добавлено 1'), findsOneWidget);
       expect(find.textContaining('На этом устройстве есть'), findsNothing,
           reason: 'файл одной карточки');
       expect(find.text('Посмотреть'), findsNothing);
