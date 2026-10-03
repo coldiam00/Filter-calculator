@@ -247,7 +247,7 @@ void main() {
       await tapMenu(tester, 'Экспорт JSON');
       await pumpReal(tester);
 
-      expect(picker.fileNames.single, matches(RegExp(r'^dust_\d+\.json$')));
+      expect(picker.fileNames.single, matches(RegExp(r'^пыль_ПК_\d{4}-\d\d-\d\d_\d\d-\d\d\.json$')));
       expect(picker.extensions.single, ['json']);
       final saved = singleSaved(ext: 'json');
       expect(saved.path, '${outDir.path}/пыль.json');
@@ -267,7 +267,7 @@ void main() {
       await pumpReal(tester);
 
       expect(picker.fileNames.single,
-          matches(RegExp(r'^materials_\d+\.xlsx$')));
+          matches(RegExp(r'^материалы_ПК_\d{4}-\d\d-\d\d_\d\d-\d\d\.xlsx$')));
       final saved = singleSaved();
       expect(saved.readAsBytesSync().take(2), [0x50, 0x4B]); // ZIP/XLSX
       expect(find.textContaining('Сохранено: ${saved.path}'), findsOneWidget);
@@ -297,7 +297,7 @@ void main() {
       await tester.pumpAndSettle();
       await tapMenu(tester, 'Экспорт Excel (.xlsx)');
       await pumpReal(tester);
-      expect(picker.fileNames.single, matches(RegExp(r'^dust_\d+\.xlsx$')));
+      expect(picker.fileNames.single, matches(RegExp(r'^пыль_ПК_\d{4}-\d\d-\d\d_\d\d-\d\d\.xlsx$')));
       singleSaved();
       expectNoShareNoTemp();
     }, variant: windows);
@@ -313,7 +313,7 @@ void main() {
       await tester.tap(find.text('Экспорт Excel (.xlsx)'));
       await pumpReal(tester);
       expect(picker.fileNames.single,
-          matches(RegExp(r'^production_settings_\d+\.xlsx$')));
+          matches(RegExp(r'^параметры_ПК_\d{4}-\d\d-\d\d_\d\d-\d\d\.xlsx$')));
       singleSaved();
       expect(find.textContaining('Сохранено:'), findsOneWidget);
       expectNoShareNoTemp();
@@ -334,7 +334,7 @@ void main() {
       await tapMenu(tester, 'Экспорт базы (файл .fcards)',
           menu: find.byTooltip('Обмен карточками файлом'));
       await pumpReal(tester, 20); // compute: сборка архива
-      expect(picker.fileNames.single, matches(RegExp(r'^cards_\d+\.fcards$')));
+      expect(picker.fileNames.single, matches(RegExp(r'^база_ПК_\d{4}-\d\d-\d\d_\d\d-\d\d\.fcards$')));
       final saved = singleSaved();
       final bundle = parseExchangeArchive(saved.readAsBytesSync());
       expect(bundle.cards.single.name, 'ФВ-450');
@@ -383,7 +383,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Сохранить карточку (файл .fcards)'));
       await pumpReal(tester, 20);
-      expect(picker.fileNames.single, matches(RegExp(r'^card_\d+\.fcards$')));
+      expect(picker.fileNames.single, matches(RegExp(r'^карточка_ПК_\d{4}-\d\d-\d\d_\d\d-\d\d\.fcards$')));
       final saved = singleSaved();
       expect(parseExchangeArchive(saved.readAsBytesSync()).cards.single.name,
           'ФВ-450');
@@ -472,7 +472,7 @@ void main() {
       final paths = ((shareCalls.single.arguments as Map)['paths'] as List)
           .cast<String>();
       expect(paths.single, startsWith(tempDir.path));
-      expect(paths.single, matches(RegExp(r'materials_\d+\.xlsx$')));
+      expect(paths.single, matches(RegExp(r'материалы_Телефон_\d{4}-\d\d-\d\d_\d\d-\d\d\.xlsx$')));
       expect((shareCalls.single.arguments as Map)['text'],
           'Справочник материалов (Excel)');
       expect(picker.fileNames, isEmpty);

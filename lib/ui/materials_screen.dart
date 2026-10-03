@@ -1,11 +1,14 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../data/catalog_store.dart';
+import '../data/data_backups.dart';
 import '../data/material.dart' as mat;
 import '../data/material_excel.dart';
+import '../share/export_file_name.dart';
 import '../share/file_delivery.dart';
 import '../theme.dart';
 
@@ -14,7 +17,11 @@ import '../theme.dart';
 class MaterialsScreen extends StatefulWidget {
   final CatalogStore<mat.FilterMaterial> catalog;
 
-  const MaterialsScreen({super.key, required this.catalog});
+  /// Резервные копии перед импортом (#193); null — рядом с рабочим
+  /// файлом справочника (в продакшне это папка данных приложения).
+  final DataBackups? backups;
+
+  const MaterialsScreen({super.key, required this.catalog, this.backups});
 
   @override
   State<MaterialsScreen> createState() => _MaterialsScreenState();
@@ -26,6 +33,21 @@ class _MaterialsScreenState extends State<MaterialsScreen> {
   bool _sortByGroup = false;
 
   CatalogStore<mat.FilterMaterial> get catalog => widget.catalog;
+
+  DataBackups get _backups =>
+      widget.backups ?? DataBackups.besideFile(catalog.workingFile);
+
+  /// Копия справочника перед импортом (#193). Не создалась —
+  /// [BackupException], импорт не выполняется.
+  Future<void> _backupBeforeImport(String how) => backupBeforeImport(
+      catalog, _backups,
+      what: BackupWhat.materials,
+      label: 'Импорт справочника материалов ($how)');
+
+  void _showBackupFailure(BackupException e) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(e.message), duration: const Duration(seconds: 8)));
+  }
 
   @override
   void initState() {
@@ -64,8 +86,7 @@ class _MaterialsScreenState extends State<MaterialsScreen> {
       final delivery = await deliverTextAsFile(
           text: json,
           subject: 'Справочник материалов (JSON)',
-          fileName:
-              'materials_${DateTime.now().millisecondsSinceEpoch}.json');
+          fileName: exportFileName('материалы', 'json')); // #193
       if (mounted) showFileDeliveryResult(context, delivery);
     } catch (e) {
       // #113: отказ платформенного шаринга — снекбар, а не непойманное
@@ -88,8 +109,7 @@ class _MaterialsScreenState extends State<MaterialsScreen> {
       final bytes = exportMaterialsExcel(own);
       final delivery = await deliverFile(
           bytes: bytes,
-          fileName:
-              'materials_${DateTime.now().millisecondsSinceEpoch}.xlsx',
+          fileName: exportFileName('материалы', 'xlsx'), // #193
           shareText: 'Справочник материалов (Excel)');
       if (mounted) {
         showFileDeliveryResult(context, delivery,
@@ -158,6 +178,9 @@ class _MaterialsScreenState extends State<MaterialsScreen> {
       if (!mounted) return;
       final mode = await _showImportPreview(preview);
       if (mode == null || !mounted) return;
+      await _backupBeforeImport(mode == MaterialImportMode.replace
+          ? 'Excel, заменить'
+          : 'Excel, объединить');
       await applyMaterialsExcelImport(catalog, preview, mode);
       if (mounted) {
         final removed =
@@ -167,6 +190,8 @@ class _MaterialsScreenState extends State<MaterialsScreen> {
                 'обновлено ${preview.updated}'
                 '${removed > 0 ? ', удалено $removed' : ''}')));
       }
+    } on BackupException catch (e) {
+      if (mounted) _showBackupFailure(e);
     } on FormatException catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -282,11 +307,16 @@ class _MaterialsScreenState extends State<MaterialsScreen> {
     );
     if (ok != true || !mounted) return;
     try {
+      // Нечитаемый JSON отбивается до копии: импорта всё равно не будет.
+      jsonDecode(controller.text);
+      await _backupBeforeImport('JSON, заменить');
       await catalog.importJson(controller.text);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('Справочник импортирован')));
       }
+    } on BackupException catch (e) {
+      if (mounted) _showBackupFailure(e);
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context)

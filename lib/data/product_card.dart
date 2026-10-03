@@ -58,7 +58,7 @@ class ProductCard {
     'formatVersion', 'name', 'modeIndex', 'shape', 'entry', 'values',
     'material', 'dustType', 'workMode', 'dpAllowed', 'gasTemperature',
     'aggressive', 'constructionC', 'photos', 'comment', 'createdAt', 'id',
-    'dustNorm',
+    'dustNorm', 'updatedAt',
   };
 
   /// Название («ФВ-450 / завод «Север») — ключ, уникально.
@@ -146,6 +146,16 @@ class ProductCard {
 
   final DateTime createdAt;
 
+  /// Дата изменения, как записана в карточке (#193); null — ключа нет
+  /// (карточка прежнего формата или ещё не менялась этой версией).
+  /// Ключ необязательный, formatVersion не поднимается (как #89/#164).
+  final DateTime? storedUpdatedAt;
+
+  /// Дата изменения (#193): записанная, а без ключа — [createdAt].
+  /// Ставится при создании, «Обновить из текущих данных»,
+  /// переименовании и правке фото; импорт сохраняет дату из файла.
+  DateTime get updatedAt => storedUpdatedAt ?? createdAt;
+
   ProductCard({
     required this.name,
     required this.modeIndex,
@@ -166,7 +176,9 @@ class ProductCard {
     int? sourceFormatVersion,
     Map<String, dynamic>? extra,
     DateTime? createdAt,
-  })  : shape = shape ?? _shapeNameForModeIndex[modeIndex],
+    DateTime? updatedAt,
+  })  : storedUpdatedAt = updatedAt,
+        shape = shape ?? _shapeNameForModeIndex[modeIndex],
         entry = entry ?? _entryForModeIndex[modeIndex] ?? 'beta',
         id = id ?? _newCardId(),
         sourceFormatVersion = sourceFormatVersion ?? kFormatVersion,
@@ -193,6 +205,7 @@ class ProductCard {
     List<String>? photos,
     String? comment,
     DateTime? createdAt,
+    DateTime? updatedAt,
   }) =>
       ProductCard(
         name: name ?? this.name,
@@ -216,6 +229,7 @@ class ProductCard {
         sourceFormatVersion: sourceFormatVersion,
         extra: extra,
         createdAt: createdAt ?? this.createdAt,
+        updatedAt: updatedAt ?? storedUpdatedAt,
       );
 
   factory ProductCard.fromJson(Map<String, dynamic> j) => ProductCard(
@@ -253,6 +267,11 @@ class ProductCard {
         createdAt: j['createdAt'] != null
             ? DateTime.parse(j['createdAt'] as String)
             : null,
+        // #193: нет ключа или он нечитаем — даты изменения нет, updatedAt
+        // отдаёт createdAt; карточка из-за даты не теряется.
+        updatedAt: j['updatedAt'] is String
+            ? DateTime.tryParse(j['updatedAt'] as String)
+            : null,
       );
 
   Map<String, dynamic> toJson() => {
@@ -279,6 +298,10 @@ class ProductCard {
         if (photos.isNotEmpty) 'photos': photos,
         'comment': comment,
         'createdAt': createdAt.toIso8601String(),
+        // Нет даты изменения — нет ключа: карточка прежнего формата его
+        // не приобретает (#193, образец dustNorm #164).
+        if (storedUpdatedAt != null)
+          'updatedAt': storedUpdatedAt!.toIso8601String(),
         // Незнакомые ключи исходного JSON — обратно (#106); столкновение
         // с известными отфильтровано ещё при чтении.
         ...extra,

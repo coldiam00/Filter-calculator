@@ -1,12 +1,19 @@
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
+import '../data/catalog_store.dart';
+import '../data/data_backups.dart';
+import '../data/device_name.dart';
 import '../data/settings_excel.dart';
 import '../data/settings_store.dart';
+import '../data/size_photo_store.dart';
+import '../share/export_file_name.dart';
 import '../share/file_delivery.dart';
 import '../theme.dart';
+import 'backups_screen.dart';
 
 /// Экран «Настройки»: предельная удельная нагрузка — потолок допустимой
 /// скорости (#117, шаг 3). Константа конструкции C после #117 больше не
@@ -19,7 +26,22 @@ import '../theme.dart';
 class SettingsScreen extends StatefulWidget {
   final AppSettings settings;
 
-  const SettingsScreen({super.key, required this.settings});
+  /// Резервные копии (#193); null — пункт «Резервные копии» не показан.
+  final DataBackups? backups;
+
+  /// Хранилища, перечитываемые после восстановления копии (#193).
+  final List<CatalogStore<Object?>> stores;
+
+  /// Снимки карточек — восстановление возвращает их из копии (#193).
+  final SizePhotoStore? photos;
+
+  const SettingsScreen({
+    super.key,
+    required this.settings,
+    this.backups,
+    this.stores = const [],
+    this.photos,
+  });
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -30,10 +52,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String? _error;
   bool _saved = false;
 
+  /// Имя устройства (#193): пусто — по умолчанию для платформы.
+  late final TextEditingController _device;
+  bool _deviceSaved = false;
+  String? _deviceError;
+
   @override
   void initState() {
     super.initState();
     _c = TextEditingController(text: _fmt(widget.settings.velocityCeiling));
+    _device = TextEditingController(
+        text: widget.settings.hasCustomDeviceName
+            ? widget.settings.deviceName
+            : '');
     widget.settings.addListener(_onSettingsChanged);
   }
 
@@ -41,6 +72,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void dispose() {
     widget.settings.removeListener(_onSettingsChanged);
     _c.dispose();
+    _device.dispose();
     super.dispose();
   }
 
@@ -48,6 +80,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() {
       _c.text = _fmt(widget.settings.velocityCeiling);
       _error = null;
+    });
+  }
+
+  /// Сохранить имя устройства (#193): пустое — имя по умолчанию.
+  Future<void> _saveDeviceName() async {
+    try {
+      await widget.settings.setDeviceName(_device.text);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _deviceError = 'Не удалось сохранить: $e';
+        _deviceSaved = false;
+      });
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _device.text = widget.settings.hasCustomDeviceName
+          ? widget.settings.deviceName
+          : '';
+      _deviceError = null;
+      _deviceSaved = true;
     });
   }
 
@@ -86,8 +140,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           velocityCeiling: widget.settings.velocityCeiling);
       final delivery = await deliverFile(
           bytes: bytes,
-          fileName: 'production_settings_'
-              '${DateTime.now().millisecondsSinceEpoch}.xlsx',
+          fileName: exportFileName('параметры', 'xlsx'), // #193
           shareText: 'Параметры производства (Excel)');
       if (!mounted) return;
       showFileDeliveryResult(context, delivery,
@@ -268,6 +321,67 @@ class _SettingsScreenState extends State<SettingsScreen> {
               icon: const Icon(Icons.file_upload_outlined),
               label: const Text('Импорт Excel (.xlsx)')),
         ]),
+        // #193: новые разделы — в конце, порядок прежних не меняется.
+        const SizedBox(height: 20),
+        const Divider(),
+        const SizedBox(height: 8),
+        Text('Имя устройства',
+            style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: 8),
+        const Text(
+          'Пишется в имя файла выгрузки и в файл обмена карточками: при '
+          'импорте на другом устройстве видно, откуда и когда файл.',
+        ),
+        const SizedBox(height: 8),
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(
+            child: TextField(
+              controller: _device,
+              decoration: InputDecoration(
+                labelText: 'Имя устройства',
+                hintText: defaultDeviceName(defaultTargetPlatform),
+                helperText: 'Пусто — «${defaultDeviceName(defaultTargetPlatform)}»',
+                errorText: _deviceError,
+              ),
+              onChanged: (_) => setState(() {
+                _deviceError = null;
+                _deviceSaved = false;
+              }),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: OutlinedButton(
+                onPressed: _saveDeviceName,
+                child: const Text('Сохранить имя')),
+          ),
+        ]),
+        if (_deviceSaved)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text('Имя устройства: «${widget.settings.deviceName}»',
+                style: TextStyle(color: statusOkColor(context))),
+          ),
+        if (widget.backups != null) ...[
+          const SizedBox(height: 20),
+          const Divider(),
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.restore),
+            title: const Text('Резервные копии'),
+            subtitle: const Text('Делаются перед каждым импортом; '
+                'отсюда их можно восстановить'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => BackupsScreen(
+                backups: widget.backups!,
+                stores: widget.stores,
+                photos: widget.photos,
+              ),
+            )),
+          ),
+        ],
       ]),
     );
   }

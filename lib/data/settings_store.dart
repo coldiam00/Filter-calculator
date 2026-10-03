@@ -18,6 +18,7 @@ import 'package:flutter/foundation.dart';
 import '../engine/calculator.dart' show kDefaultVelocityCeiling;
 import 'app_data_dir.dart';
 import 'atomic_write.dart';
+import 'device_name.dart';
 
 /// Допустимый диапазон предельной удельной нагрузки, м/мин (#117, шаг 3):
 /// та же шкала, что у нормы пыли (0.2–3.0), — это тоже скорость фильтрации.
@@ -39,6 +40,10 @@ class AppSettings extends ChangeNotifier {
 
   double _velocityCeiling = kDefaultVelocityCeiling;
 
+  /// Имя устройства, заданное пользователем (#193); null — по умолчанию
+  /// для платформы («ПК» / «Телефон»).
+  String? _deviceName;
+
   bool _loaded = false;
 
   AppSettings({required Future<File> Function() fileLoader})
@@ -53,6 +58,12 @@ class AppSettings extends ChangeNotifier {
   /// Предельная удельная нагрузка (потолок допустимой скорости), м/мин.
   double get velocityCeiling => _velocityCeiling;
 
+  /// Имя устройства для файлов обмена (#193): заданное или по умолчанию.
+  String get deviceName => _deviceName ?? currentDeviceName;
+
+  /// Имя устройства задано пользователем (не по умолчанию).
+  bool get hasCustomDeviceName => _deviceName != null;
+
   /// Загрузка из файла; отсутствующий/битый/невалидный файл → умолчания.
   ///
   /// #117 (шаг 6): прежние ключи константы C (`constructionC`,
@@ -62,6 +73,7 @@ class AppSettings extends ChangeNotifier {
   Future<void> load() async {
     if (_loaded) return;
     _loaded = true;
+    setCustomDeviceName(null); // нет ключа в файле — имя по умолчанию
     try {
       final file = await _fileLoader();
       if (!file.existsSync()) return;
@@ -70,6 +82,9 @@ class AppSettings extends ChangeNotifier {
       if (c != null && validateVelocityCeiling(c) == null) {
         _velocityCeiling = c;
       }
+      final device = j['deviceName'];
+      _deviceName = device is String ? normalizeDeviceName(device) : null;
+      setCustomDeviceName(_deviceName);
     } catch (_) {
       // Повреждённый файл настроек не должен ронять приложение.
     }
@@ -83,6 +98,8 @@ class AppSettings extends ChangeNotifier {
         file,
         jsonEncode({
           'velocityCeiling': _velocityCeiling,
+          // #193: только заданное имя; по умолчанию — ключа нет.
+          if (_deviceName != null) 'deviceName': _deviceName,
         }));
   }
 
@@ -93,6 +110,20 @@ class AppSettings extends ChangeNotifier {
     if (error != null) throw ArgumentError(error);
     _velocityCeiling = c;
     await _save();
+    notifyListeners();
+  }
+
+  /// Задать имя устройства (#193); пустое — вернуть имя по умолчанию.
+  Future<void> setDeviceName(String? name) async {
+    final prev = _deviceName;
+    _deviceName = normalizeDeviceName(name);
+    try {
+      await _save();
+    } catch (_) {
+      _deviceName = prev;
+      rethrow;
+    }
+    setCustomDeviceName(_deviceName);
     notifyListeners();
   }
 }
