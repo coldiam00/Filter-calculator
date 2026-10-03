@@ -413,6 +413,15 @@ class BaseScreenState extends State<BaseScreen> {
           const SizedBox(height: 4),
           Text('Сохраняйте карточки кнопкой «Сохранить» на экране расчёта',
               style: Theme.of(context).textTheme.bodySmall),
+          // #198: на чистом телефоне базу получают с компьютера (#174) —
+          // импорт доступен и без карточек. Тот же путь, что в меню
+          // обмена; экспорта нет: выгружать нечего.
+          const SizedBox(height: 16),
+          OutlinedButton.icon(
+            onPressed: _importBase,
+            icon: const Icon(Icons.file_download_outlined),
+            label: const Text('Импорт из файла…'),
+          ),
         ]),
         ),
       );
