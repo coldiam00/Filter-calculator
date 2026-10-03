@@ -15,6 +15,7 @@ import '../engine/calculator.dart';
 import '../share/export_file_name.dart';
 import '../share/file_delivery.dart';
 import 'fields.dart';
+import 'not_in_file_screen.dart';
 
 /// Экран «База» (#80): список карточек продукта с миниатюрами фото.
 /// Заменяет вкладку «История»: открытие карточки восстанавливает расчёт
@@ -99,11 +100,14 @@ class BaseScreenState extends State<BaseScreen> {
           if (f.existsSync()) photoPaths.add(f.path);
         }
       }
-      final bytes = await compute(buildExchangeArchiveWithSourceTask, (
+      final bytes = await compute(buildExchangeArchiveScopedTask, (
         <Map<String, dynamic>>[for (final c in cards) c.toJson()],
         photoPaths,
         // #193: откуда и когда файл — в manifest.json.
         ExchangeSource(device: currentDeviceName, exportedAt: DateTime.now()),
+        // #201: выгружена вся база — на приёмнике есть смысл в «есть
+        // здесь, нет в файле».
+        ExchangeScope.base,
       ));
       final delivery = await deliverFile(
           bytes: bytes,
@@ -149,20 +153,28 @@ class BaseScreenState extends State<BaseScreen> {
               ? 'Импорт карточек (.fcards)'
               : 'Импорт карточек (.fcards), ${sourceText(bundle.source)}');
       final photosDir = await widget.photos.dir();
+      // #201: какие карточки были здесь до импорта — «нет в файле»
+      // считается только по ним (копии из файла — не «здешние»).
+      final idsBefore = {for (final c in widget.cards.items) c.id};
+      // #201: «Применить ко всем оставшимся: оставлять более новую».
+      var applyNewerToAll = false;
       final report = await mergeCardExchange(
         store: widget.cards,
         photosDir: photosDir,
         bundle: bundle,
-        resolveConflict: (existing, incoming) async =>
-            await _askConflict(existing, incoming) ??
-            CardConflictChoice.keepOwn,
+        resolveConflict: (existing, incoming) async {
+          final answer = await _askConflict(existing, incoming);
+          if (answer == null) return CardConflictChoice.keepOwn;
+          applyNewerToAll = answer.applyToAll;
+          return answer.choice;
+        },
+        applyNewerToAll: () => applyNewerToAll,
       );
       // Снимки заменённых карточек — в ту же копию, не в корзину.
       await _backups.stashPhotos(backup, photosDir, report.evictedPhotos);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Импорт: ${report.summary()}')));
-      }
+      final notInFile = cardsNotInFile(
+          items: widget.cards.items, existedBefore: idsBefore, bundle: bundle);
+      if (mounted) _showImportResult(report, notInFile, bundle.source);
     } on BackupException catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -177,6 +189,80 @@ class BaseScreenState extends State<BaseScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text('Ошибка импорта: $e')));
+      }
+    }
+  }
+
+  /// «в файле с „ПК“» (#201); устройство не указано — «в файле».
+  static String _fileText(ExchangeSource source) =>
+      source.device == null ? 'в файле' : 'в файле с „${source.device}“';
+
+  /// Итог импорта. Для файла всей базы (#201) — ещё строка «На этом
+  /// устройстве есть N карточек, которых нет в файле…» с «Посмотреть».
+  /// Не модальное окно: на компьютере (главная база, #174) при импорте
+  /// базы телефона это обычная ситуация. Снекбар с действием не исчезает
+  /// сам — его закрывают крестиком или следующим сообщением.
+  void _showImportResult(CardImportReport report, List<ProductCard> notInFile,
+      ExchangeSource source) {
+    final summary = 'Импорт: ${report.summary()}';
+    // Итог прошлого импорта мог остаться на экране (снекбар с действием
+    // не исчезает сам) — новый итог не ждёт его за ним в очереди.
+    final messenger = ScaffoldMessenger.of(context)..hideCurrentSnackBar();
+    if (notInFile.isEmpty) {
+      messenger.showSnackBar(SnackBar(content: Text(summary)));
+      return;
+    }
+    final ids = {for (final c in notInFile) c.id};
+    messenger.showSnackBar(SnackBar(
+      content: Text('$summary\n'
+          '${notInFileLine(notInFile.length, _fileText(source))}'),
+      action: SnackBarAction(
+          label: 'Посмотреть', onPressed: () => _reviewNotInFile(ids, source)),
+      showCloseIcon: true,
+    ));
+  }
+
+  /// «Посмотреть» (#201): список карточек, которых нет в файле; отмеченные
+  /// удаляются только после подтверждения и резервной копии.
+  Future<void> _reviewNotInFile(Set<String> ids, ExchangeSource source) async {
+    // Снекбар живёт дольше экрана: вкладку могли закрыть.
+    if (!mounted) return;
+    // Между импортом и нажатием карточки могли удалить или изменить —
+    // список строится по текущей базе.
+    final cards = [
+      for (final c in widget.cards.items)
+        if (ids.contains(c.id)) c,
+    ];
+    if (cards.isEmpty) return;
+    final fileText = _fileText(source);
+    final marked = await Navigator.of(context).push<Set<String>>(
+        MaterialPageRoute(
+            builder: (_) =>
+                NotInFileScreen(cards: cards, fileText: fileText)));
+    if (marked == null || marked.isEmpty || !mounted) return;
+    try {
+      await deleteCardsWithBackup(
+        store: widget.cards,
+        backups: _backups,
+        photosDir: await widget.photos.dir(),
+        ids: marked,
+        label: 'Удаление карточек, которых нет $fileText '
+            '(${marked.length})',
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text('Удалено: ${cardsAccusative(marked.length)}. '
+                'Резервная копия — в «Настройках».')));
+      }
+    } on BackupException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(e.message), duration: const Duration(seconds: 8)));
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Не удалось удалить карточки: $e')));
       }
     }
   }
@@ -216,32 +302,53 @@ class BaseScreenState extends State<BaseScreen> {
 
   /// Конфликт «тот же id, содержимое отличается» (#106 ч.2, #193): обе
   /// даты изменения, более новая версия помечена, кнопка по умолчанию
-  /// (выделенная, с фокусом — Enter) — оставить более новую.
-  Future<CardConflictChoice?> _askConflict(
+  /// (выделенная, с фокусом — Enter) — оставить более новую. Галочка
+  /// «Применить ко всем оставшимся: оставлять более новую» (#201) —
+  /// остальные конфликты этого импорта решаются без вопросов.
+  Future<({CardConflictChoice choice, bool applyToAll})?> _askConflict(
       ProductCard existing, ProductCard incoming) {
     final fmt = DateFormat('dd.MM.yyyy HH:mm');
     final preferred = defaultConflictChoice(existing, incoming);
     final incomingNewer = preferred == CardConflictChoice.replace;
     final ownNewer = existing.updatedAt.isAfter(incoming.updatedAt);
+    var applyToAll = false;
     Widget choice(BuildContext ctx, CardConflictChoice c, String label) {
-      void onPressed() => Navigator.pop(ctx, c);
+      void onPressed() =>
+          Navigator.pop(ctx, (choice: c, applyToAll: applyToAll));
       return c == preferred
           ? FilledButton(
               autofocus: true, onPressed: onPressed, child: Text(label))
           : TextButton(onPressed: onPressed, child: Text(label));
     }
 
-    return showDialog<CardConflictChoice>(
+    return showDialog<({CardConflictChoice choice, bool applyToAll})>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('«${existing.name}»: разные версии'),
-        content: Text('Карточка с тем же идентификатором уже есть, но '
-            'содержимое отличается.\n\n'
-            'На этом устройстве: изменена '
-            '${fmt.format(existing.updatedAt)}'
-            '${ownNewer ? ' — новее' : ''}\n'
-            'В файле: изменена ${fmt.format(incoming.updatedAt)}'
-            '${incomingNewer ? ' — новее' : ''}'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Карточка с тем же идентификатором уже есть, но '
+                'содержимое отличается.\n\n'
+                'На этом устройстве: изменена '
+                '${fmt.format(existing.updatedAt)}'
+                '${ownNewer ? ' — новее' : ''}\n'
+                'В файле: изменена ${fmt.format(incoming.updatedAt)}'
+                '${incomingNewer ? ' — новее' : ''}'),
+            const SizedBox(height: 8),
+            StatefulBuilder(
+              builder: (ctx, setInner) => CheckboxListTile(
+                value: applyToAll,
+                onChanged: (v) => setInner(() => applyToAll = v ?? false),
+                controlAffinity: ListTileControlAffinity.leading,
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                    'Применить ко всем оставшимся: оставлять более новую'),
+              ),
+            ),
+          ],
+        ),
         actions: [
           choice(ctx, CardConflictChoice.keepOwn, 'Оставить свою'),
           choice(ctx, CardConflictChoice.addCopy, 'Добавить копией'),
