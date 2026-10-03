@@ -19,8 +19,35 @@ class DataDirHarness {
   DataDirHarness(String prefix)
       : dir = Directory.systemTemp.createTempSync(prefix);
 
+  /// Уборка. Открытый файл в папке к концу теста — ошибка теста, а не
+  /// повод повторять удаление: на Windows такой файл не удалить и не
+  /// перенести (#193, ревью #197). На Linux открытые файлы видны в
+  /// /proc/self/fd — там тест падает с их списком, как упал бы на Windows.
   void dispose() {
+    final open = openFiles();
+    if (open.isNotEmpty) {
+      throw TestFailure('К концу теста открыты файлы в папке данных '
+          '(на Windows папку не удалить): ${open.join(', ')}');
+    }
     if (dir.existsSync()) dir.deleteSync(recursive: true);
+  }
+
+  /// Открытые этим процессом файлы внутри [dir] (только Linux; на других
+  /// ОС — пусто).
+  List<String> openFiles() {
+    final fds = Directory('/proc/self/fd');
+    if (!Platform.isLinux || !fds.existsSync()) return const [];
+    final root = dir.resolveSymbolicLinksSync();
+    final out = <String>[];
+    for (final fd in fds.listSync()) {
+      try {
+        final target = Link(fd.path).targetSync();
+        if (target.startsWith(root)) out.add(target);
+      } catch (_) {
+        // Дескриптор закрылся между листингом и чтением — не открыт.
+      }
+    }
+    return out;
   }
 
   File file(String name) => File('${dir.path}/$name');
@@ -157,6 +184,20 @@ Future<void> pumpReal(WidgetTester tester, [int times = 12]) async {
         () => Future<void>.delayed(const Duration(milliseconds: 50)));
     await tester.pump();
   }
+}
+
+/// Довести до конца ввод-вывод, начатый экраном: снять дерево виджетов,
+/// дождаться чтения картинок (Image.file миниатюр) и записей хранилищ.
+/// Без этого файл остаётся открытым к уборке — на Windows его не удалить.
+Future<void> drainIo(WidgetTester tester,
+    {List<CatalogStore<Object?>> stores = const []}) async {
+  await tester.pumpWidget(const SizedBox());
+  await pumpUntil(
+      tester,
+      () =>
+          PaintingBinding.instance.imageCache.pendingImageCount == 0 &&
+          stores.every((s) => !s.isSaving));
+  await pumpReal(tester, 2);
 }
 
 /// Ждать, пока [done] станет истинным (реальная зона + pump), до 10 с.

@@ -152,6 +152,8 @@ void main() {
       final meta = jsonDecode(
           File('${copy.path}/$kBackupMetaFile').readAsStringSync()) as Map;
       expect(meta['label'], contains('файл с „Телефон“'));
+      // Миниатюры и запись базы — до конца: иначе файл открыт к уборке.
+      await drainIo(tester, stores: [store]);
     });
 
     testWidgets('«оставить свою» тоже под страховкой: копия до импорта есть',
@@ -168,6 +170,8 @@ void main() {
           before);
       expect(File('${h.photosDir.path}/$oldPhoto').existsSync(), isTrue,
           reason: 'снимок своей карточки на месте');
+      // Миниатюры и запись базы — до конца: иначе файл открыт к уборке.
+      await drainIo(tester, stores: [store]);
     });
 
     testWidgets('отказ записи копии → импорт не выполнен, база прежняя, '
@@ -192,6 +196,8 @@ void main() {
       expect(File('${h.photosDir.path}/$oldPhoto').existsSync(), isTrue);
       expect(File('${h.photosDir.path}/$newPhoto').existsSync(), isFalse,
           reason: 'снимки файла не легли в size_photos');
+      // Миниатюры и запись базы — до конца: иначе файл открыт к уборке.
+      await drainIo(tester, stores: [store]);
     });
   });
 
@@ -375,6 +381,8 @@ void main() {
           isTrue,
           reason: 'снимок, ставший ничьим, — в копию, не удалён');
       expect(File('${h.photosDir.path}/$newPhoto').existsSync(), isFalse);
+      // Миниатюры и запись базы — до конца: иначе файл открыт к уборке.
+      await drainIo(tester, stores: [store]);
     });
 
     test('отказ копии текущего состояния → восстановление не выполнено, '

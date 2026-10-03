@@ -196,7 +196,12 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Удалить'));
       await tester.pumpAndSettle();
-      await pumpReal(tester, 4);
+      // Запись карточки и удаление файла снимка — до конца, затем снять
+      // экран (миниатюры): иначе файл открыт к уборке.
+      await pumpUntil(tester,
+          () => !File('${h.photosDir.path}/$photo').existsSync());
+      await drainIo(tester, stores: [store]);
+      expect(File('${h.photosDir.path}/$photo').existsSync(), isFalse);
       final c = store.find('ФВ-450')!;
       expect(c.photos, isEmpty);
       expect(c.updatedAt.isAfter(older), isTrue);
