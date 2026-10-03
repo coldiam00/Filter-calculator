@@ -882,11 +882,13 @@ class _ModeScreenState extends State<ModeScreen>
         final f = await photos.fileFor(p);
         if (f.existsSync()) photoPaths.add(f.path);
       }
-      final bytes = await compute(buildExchangeArchiveWithSourceTask, (
+      final bytes = await compute(buildExchangeArchiveScopedTask, (
         <Map<String, dynamic>>[c.toJson()],
         photoPaths,
         // #193: откуда и когда файл — в manifest.json.
         ExchangeSource(device: currentDeviceName, exportedAt: DateTime.now()),
+        // #201: одна карточка — «нет в файле» на приёмнике не считается.
+        ExchangeScope.card,
       ));
       final delivery = await deliverFile(
           bytes: bytes,

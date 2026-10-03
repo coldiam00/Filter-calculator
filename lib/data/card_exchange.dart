@@ -22,6 +22,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 
 import 'catalog_store.dart';
+import 'data_backups.dart';
 import 'product_card.dart';
 
 /// Версия формата ОБМЕНА (не равна formatVersion карточки: контейнер
@@ -106,6 +107,28 @@ class ExchangeSource {
   }
 }
 
+/// Что выгружено в файл (#201): вся база или одна карточка. Ключ
+/// `scope` в manifest.json необязательный, kExchangeFormatVersion не
+/// поднимается: в старом файле ключа нет — [CardExchangeBundle.scope]
+/// null, и «есть здесь, нет в файле» для такого файла не считается.
+enum ExchangeScope {
+  base('base'),
+  card('card');
+
+  const ExchangeScope(this.key);
+
+  /// Значение ключа `scope` в manifest.json.
+  final String key;
+
+  /// Толерантное чтение: незнакомое значение — как отсутствующее.
+  static ExchangeScope? fromManifest(Object? value) {
+    for (final s in values) {
+      if (s.key == value) return s;
+    }
+    return null;
+  }
+}
+
 /// Решение по умолчанию в конфликте (#193): оставить более новую версию
 /// по дате изменения. Даты равны — своё (ничего не меняется).
 CardConflictChoice defaultConflictChoice(
@@ -130,8 +153,11 @@ class CardExchangeBundle {
   /// Откуда файл (#193): устройство и время выгрузки из manifest.json.
   final ExchangeSource source;
 
+  /// Что выгружено (#201); null — файл без ключа `scope` (прежней версии).
+  final ExchangeScope? scope;
+
   CardExchangeBundle(this.cards, this.photos, this.brokenPhotos,
-      {this.source = const ExchangeSource()});
+      {this.source = const ExchangeSource(), this.scope});
 }
 
 /// Сборка архива обмена. Top-level — выполняется в изоляте (compute).
@@ -140,10 +166,11 @@ class CardExchangeBundle {
 /// пропускается (ссылка останется битой — её обработает импорт).
 ///
 /// [source] (#193) — устройство и время выгрузки в manifest.json; без
-/// него пишется только время, как до #193.
+/// него пишется только время, как до #193. [scope] (#201) — вся база или
+/// одна карточка; без него ключа нет, как до #201.
 Uint8List buildExchangeArchive(
     List<Map<String, dynamic>> cardsJson, List<String> photoPaths,
-    {ExchangeSource? source}) {
+    {ExchangeSource? source, ExchangeScope? scope}) {
   final archive = Archive();
   archive.addFile(ArchiveFile.string(
       'manifest.json',
@@ -152,6 +179,7 @@ Uint8List buildExchangeArchive(
         'exportedAt': DateTime.now().toIso8601String(),
         'cardCount': cardsJson.length,
         ...?source?.toManifest(),
+        if (scope != null) 'scope': scope.key,
       })));
   archive.addFile(
       ArchiveFile.string('cards.json', jsonEncode({'items': cardsJson})));
@@ -175,10 +203,16 @@ Uint8List buildExchangeArchiveTask(
         (List<Map<String, dynamic>>, List<String>) args) =>
     buildExchangeArchive(args.$1, args.$2);
 
-/// Обёртка для compute со сведениями об источнике (#193).
-Uint8List buildExchangeArchiveWithSourceTask(
-        (List<Map<String, dynamic>>, List<String>, ExchangeSource) args) =>
-    buildExchangeArchive(args.$1, args.$2, source: args.$3);
+/// Обёртка для compute со сведениями об источнике (#193) и о том, что
+/// выгружено (#201).
+Uint8List buildExchangeArchiveScopedTask(
+        (
+          List<Map<String, dynamic>>,
+          List<String>,
+          ExchangeSource,
+          ExchangeScope
+        ) args) =>
+    buildExchangeArchive(args.$1, args.$2, source: args.$3, scope: args.$4);
 
 /// Разбор архива обмена. Top-level — выполняется в изоляте (compute).
 /// Чужой/повреждённый/обрезанный файл → FormatException с понятным
@@ -252,7 +286,8 @@ CardExchangeBundle parseExchangeArchive(Uint8List bytes) {
     }
   }
   return CardExchangeBundle(cards, photos, broken,
-      source: ExchangeSource.fromManifest(manifest));
+      source: ExchangeSource.fromManifest(manifest),
+      scope: ExchangeScope.fromManifest(manifest['scope']));
 }
 
 /// Выбор пользователя при конфликте «тот же id, содержимое отличается».
@@ -269,6 +304,14 @@ class CardImportReport {
   var unavailable = 0; // незнакомая форма — показывается недоступной
   var missingPhotos = 0; // снимков не хватило/битые
 
+  /// Из [replaced] — решено «применить ко всем: оставлять более новую»
+  /// (#201): в файле новее.
+  var autoReplaced = 0;
+
+  /// Из [keptOwn] — решено «применить ко всем» (#201): своя новее или
+  /// даты равны.
+  var autoKeptOwn = 0;
+
   /// Снимки, на которые до импорта ссылались карточки базы, а после —
   /// никто (#193): фото заменённых карточек. Импорт их не удаляет —
   /// вызывающий переносит их в резервную копию.
@@ -277,14 +320,27 @@ class CardImportReport {
   String summary() {
     final parts = <String>[
       if (added > 0) 'добавлено $added',
-      if (replaced > 0) 'заменено $replaced',
+      if (replaced > 0)
+        _withAuto('заменено', replaced, autoReplaced, 'новее в файле'),
       if (copies > 0) 'копий $copies',
       if (skippedIdentical > 0) 'без изменений $skippedIdentical',
-      if (keptOwn > 0) 'оставлено своё $keptOwn',
+      if (keptOwn > 0)
+        autoKeptOwn == 0
+            ? 'оставлено своё $keptOwn'
+            : _withAuto('оставлено', keptOwn, autoKeptOwn, 'своя новее'),
       if (missingPhotos > 0) 'без снимков $missingPhotos',
     ];
     return parts.isEmpty ? 'Новых карточек нет' : parts.join(', ');
   }
+
+  /// «заменено 3 (новее в файле)» (#201); часть решена вручную —
+  /// «заменено 4 (новее в файле — 3)».
+  static String _withAuto(String verb, int total, int auto, String why) =>
+      auto == 0
+          ? '$verb $total'
+          : auto == total
+              ? '$verb $total ($why)'
+              : '$verb $total ($why — $auto)';
 }
 
 /// Занятость имени — по НАКАПЛИВАЕМОМУ списку items (ревью #114):
@@ -315,6 +371,15 @@ String freeCardName(List<ProductCard> items, String base,
 /// уже прошёл целиком — здесь либо одна атомарная запись карточек,
 /// либо исключение до всякой записи. Фото: staging во временный
 /// подкаталог, перенос после успешной записи карточек.
+///
+/// [applyNewerToAll] (#201) — «Применить ко всем оставшимся: оставлять
+/// более новую». Пока он возвращает false, каждый конфликт решает
+/// [resolveConflict]. Как только true — оставшиеся конфликты решаются
+/// без вопроса по датам ([defaultConflictChoice]: в файле новее —
+/// «заменить», своя новее или даты равны — «оставить свою»); «добавить
+/// копией» так не выбирается никогда. Конфликт, в диалоге которого
+/// галочку отметили, решён кнопкой; совпала она с более новой — он
+/// считается вместе с решёнными «ко всем».
 Future<CardImportReport> mergeCardExchange({
   required CatalogStore<ProductCard> store,
   required Directory photosDir,
@@ -322,6 +387,7 @@ Future<CardImportReport> mergeCardExchange({
   required Future<CardConflictChoice> Function(
           ProductCard existing, ProductCard incoming)
       resolveConflict,
+  bool Function()? applyNewerToAll,
 }) async {
   final report = CardImportReport();
   // Хэши снимков существующих карточек (сравнение по содержимому).
@@ -421,7 +487,12 @@ Future<CardImportReport> mergeCardExchange({
       report.skippedIdentical++;
       continue;
     }
-    switch (await resolveConflict(existing, incoming)) {
+    final newer = defaultConflictChoice(existing, incoming);
+    final choice = (applyNewerToAll?.call() ?? false)
+        ? newer
+        : await resolveConflict(existing, incoming);
+    final auto = choice == newer && (applyNewerToAll?.call() ?? false);
+    switch (choice) {
       case CardConflictChoice.replace:
         // Имя приезжей может быть занято ДРУГОЙ карточкой (ревью
         // #114: отправитель переименовал) — тогда свободное имя.
@@ -436,8 +507,10 @@ Future<CardImportReport> mergeCardExchange({
         final idx = items.indexWhere((e) => e.id == existing.id);
         items[idx] = card;
         report.replaced++;
+        if (auto) report.autoReplaced++;
       case CardConflictChoice.keepOwn:
         report.keptOwn++;
+        if (auto) report.autoKeptOwn++;
       case CardConflictChoice.addCopy:
         // Копия — ДРУГАЯ карточка: новый id + свободное имя, иначе
         // каждый следующий импорт снова упрётся в тот же конфликт.
@@ -501,4 +574,65 @@ Future<CardImportReport> mergeCardExchange({
     if (tmp.existsSync()) tmp.deleteSync(recursive: true);
   }
   return report;
+}
+
+/// Карточки устройства, которых нет в файле всей базы (#201). Только для
+/// файла с `scope: "base"`: в файле одной карточки и в старом файле без
+/// ключа «нет в файле» ничего не значит — пусто. Сравнение по id, не по
+/// имени. [existedBefore] — id карточек базы до импорта: копии, добавленные
+/// этим же импортом, — из файла, их здесь нет.
+List<ProductCard> cardsNotInFile({
+  required Iterable<ProductCard> items,
+  required Set<String> existedBefore,
+  required CardExchangeBundle bundle,
+}) {
+  if (bundle.scope != ExchangeScope.base) return const [];
+  final inFile = {for (final c in bundle.cards) c.id};
+  return [
+    for (final c in items)
+      if (existedBefore.contains(c.id) && !inFile.contains(c.id)) c,
+  ];
+}
+
+/// Удалить карточки [ids] из базы (#201, «Удалить отмеченные»):
+/// 1) резервная копия `cards.json` тем же механизмом, что перед импортом
+///    (#193); не создалась → [BackupException], ничего не удалено;
+/// 2) карточки — одной атомарной записью;
+/// 3) снимки удалённых карточек, на которые больше никто не ссылается, —
+///    в ту же копию, не в корзину.
+/// Возвращает копию.
+Future<BackupEntry> deleteCardsWithBackup({
+  required CatalogStore<ProductCard> store,
+  required DataBackups backups,
+  required Directory photosDir,
+  required Set<String> ids,
+  required String label,
+}) async {
+  final file = await store.workingFile();
+  final backup = await backups.create(
+    what: BackupWhat.delete,
+    label: label,
+    files: [file.path.split(RegExp(r'[\\/]')).last],
+    failure: (reason) => 'Удаление не выполнено: не удалось создать '
+        'резервную копию данных ($reason). Карточки не удалены.',
+  );
+  final doc = jsonDecode(store.exportJson()) as Map<String, dynamic>;
+  final all = (doc['items'] as List<dynamic>)
+      .map((e) => ProductCard.fromJson(e as Map<String, dynamic>))
+      .toList();
+  final kept = [
+    for (final c in all)
+      if (!ids.contains(c.id)) c,
+  ];
+  await store.importJson(jsonEncode({
+    'baseVersion': doc['baseVersion'],
+    'items': [for (final c in kept) c.toJson()],
+    'hidden': doc['hidden'],
+  }));
+  final stillUsed = {for (final c in kept) ...c.photos};
+  await backups.stashPhotos(backup, photosDir, {
+    for (final c in all)
+      if (ids.contains(c.id)) ...c.photos.where((p) => !stillUsed.contains(p)),
+  });
+  return backup;
 }
