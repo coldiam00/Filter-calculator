@@ -9,6 +9,7 @@ import '../data/data_backups.dart';
 import '../data/dust.dart';
 import '../data/dust_excel.dart';
 import '../data/material.dart' as mat;
+import '../share/export_file_name.dart';
 import '../share/file_delivery.dart';
 import '../theme.dart';
 import 'materials_screen.dart' show ProvenanceChip;
@@ -84,7 +85,7 @@ class _DustScreenState extends State<DustScreen> {
       final delivery = await deliverTextAsFile(
           text: catalog.exportJsonForShare(),
           subject: 'Справочник пыли (JSON)',
-          fileName: 'dust_${DateTime.now().millisecondsSinceEpoch}.json');
+          fileName: exportFileName('пыль', 'json')); // #193
       if (mounted) showFileDeliveryResult(context, delivery);
     } catch (e) {
       // #113: отказ платформенного шаринга — снекбар, а не непойманное
@@ -112,7 +113,7 @@ class _DustScreenState extends State<DustScreen> {
       final bytes = exportDustExcel(own);
       final delivery = await deliverFile(
           bytes: bytes,
-          fileName: 'dust_${DateTime.now().millisecondsSinceEpoch}.xlsx',
+          fileName: exportFileName('пыль', 'xlsx'), // #193
           shareText: 'Справочник пыли (Excel)');
       if (mounted) {
         showFileDeliveryResult(context, delivery,

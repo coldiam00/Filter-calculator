@@ -10,6 +10,7 @@ import '../data/device_name.dart';
 import '../data/settings_excel.dart';
 import '../data/settings_store.dart';
 import '../data/size_photo_store.dart';
+import '../share/export_file_name.dart';
 import '../share/file_delivery.dart';
 import '../theme.dart';
 import 'backups_screen.dart';
@@ -139,8 +140,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           velocityCeiling: widget.settings.velocityCeiling);
       final delivery = await deliverFile(
           bytes: bytes,
-          fileName: 'production_settings_'
-              '${DateTime.now().millisecondsSinceEpoch}.xlsx',
+          fileName: exportFileName('параметры', 'xlsx'), // #193
           shareText: 'Параметры производства (Excel)');
       if (!mounted) return;
       showFileDeliveryResult(context, delivery,

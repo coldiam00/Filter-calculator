@@ -8,6 +8,7 @@ import '../data/catalog_store.dart';
 import '../data/data_backups.dart';
 import '../data/material.dart' as mat;
 import '../data/material_excel.dart';
+import '../share/export_file_name.dart';
 import '../share/file_delivery.dart';
 import '../theme.dart';
 
@@ -85,8 +86,7 @@ class _MaterialsScreenState extends State<MaterialsScreen> {
       final delivery = await deliverTextAsFile(
           text: json,
           subject: 'Справочник материалов (JSON)',
-          fileName:
-              'materials_${DateTime.now().millisecondsSinceEpoch}.json');
+          fileName: exportFileName('материалы', 'json')); // #193
       if (mounted) showFileDeliveryResult(context, delivery);
     } catch (e) {
       // #113: отказ платформенного шаринга — снекбар, а не непойманное
@@ -109,8 +109,7 @@ class _MaterialsScreenState extends State<MaterialsScreen> {
       final bytes = exportMaterialsExcel(own);
       final delivery = await deliverFile(
           bytes: bytes,
-          fileName:
-              'materials_${DateTime.now().millisecondsSinceEpoch}.xlsx',
+          fileName: exportFileName('материалы', 'xlsx'), // #193
           shareText: 'Справочник материалов (Excel)');
       if (mounted) {
         showFileDeliveryResult(context, delivery,

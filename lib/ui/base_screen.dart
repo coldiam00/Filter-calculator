@@ -12,6 +12,7 @@ import '../data/device_name.dart';
 import '../data/product_card.dart';
 import '../data/size_photo_store.dart';
 import '../engine/calculator.dart';
+import '../share/export_file_name.dart';
 import '../share/file_delivery.dart';
 import 'fields.dart';
 
@@ -106,8 +107,8 @@ class BaseScreenState extends State<BaseScreen> {
       ));
       final delivery = await deliverFile(
           bytes: bytes,
-          fileName: 'cards_${DateTime.now().millisecondsSinceEpoch}'
-              '.$kExchangeFileExtension',
+          // #193: имя говорит, откуда и когда файл.
+          fileName: exportFileName('база', kExchangeFileExtension),
           shareText: 'База карточек (${cards.length})');
       if (mounted) showFileDeliveryResult(context, delivery);
     } catch (e) {

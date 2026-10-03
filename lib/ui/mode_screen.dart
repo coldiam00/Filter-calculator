@@ -14,6 +14,7 @@ import '../data/param_bus.dart';
 import '../data/product_card.dart';
 import '../data/size_photo_store.dart';
 import '../engine/calculator.dart';
+import '../share/export_file_name.dart';
 import '../share/file_delivery.dart';
 import '../share/report.dart';
 import '../theme.dart';
@@ -889,8 +890,8 @@ class _ModeScreenState extends State<ModeScreen>
       ));
       final delivery = await deliverFile(
           bytes: bytes,
-          fileName: 'card_${DateTime.now().millisecondsSinceEpoch}'
-              '.$kExchangeFileExtension',
+          // #193: имя говорит, откуда и когда файл.
+          fileName: exportFileName('карточка', kExchangeFileExtension),
           shareText: 'Карточка «${c.name}»');
       if (mounted) showFileDeliveryResult(context, delivery);
     } catch (e) {
