@@ -4,14 +4,13 @@ import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:intl/intl.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
-import 'package:share_plus/share_plus.dart';
 
 import '../data/material.dart';
 import '../engine/calculator.dart';
 import '../ui/fields.dart';
+import 'file_delivery.dart';
 import 'provisional_warning.dart';
 import 'velocity_limit_text.dart';
 
@@ -204,17 +203,20 @@ class ReportBuilder {
     return b.toString();
   }
 
-  /// Поделиться текстовой сводкой.
-  Future<void> shareText() => Share.share(buildText());
+  /// Текстовая сводка: Android — «Поделиться»; Windows — в буфер обмена
+  /// (#189: сводка нужна, чтобы вставить её в письмо или мессенджер; файл
+  /// даёт PDF-отчёт).
+  Future<FileDelivery> shareText() => deliverTextToClipboard(
+      text: buildText(),
+      copiedMessage: 'Текстовая сводка скопирована в буфер обмена');
 
-  /// Поделиться PDF-отчётом.
-  Future<void> sharePdf() async {
+  /// PDF-отчёт: Android — «Поделиться»; Windows — «Сохранить как» (#189).
+  Future<FileDelivery> sharePdf() async {
     final bytes = await buildPdf();
-    final dir = await getTemporaryDirectory();
-    final file = File(
-        '${dir.path}/filter_calc_${DateTime.now().millisecondsSinceEpoch}.pdf');
-    await file.writeAsBytes(bytes);
-    await Share.shareXFiles([XFile(file.path)], text: mode.title);
+    return deliverFile(
+        bytes: bytes,
+        fileName: 'filter_calc_${DateTime.now().millisecondsSinceEpoch}.pdf',
+        shareText: mode.title);
   }
 
   /// Генерация PDF (шрифт Roboto — поддержка кириллицы).
