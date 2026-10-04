@@ -116,6 +116,7 @@ void main() {
       materials: materials,
       dust: withDust ? dust : null,
       velocityCeiling: () => 1.2,
+      reportClock: () => DateTime(2026, 10, 4, 19, 5),
     ))));
     await tester.pumpAndSettle();
     return key;

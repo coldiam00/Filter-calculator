@@ -67,6 +67,12 @@ class ReportBuilder {
   /// и не роняет отчёт.
   final List<File> photos;
 
+  /// Часы для строки даты и времени построения (#188) — в сводке и в
+  /// PDF. По умолчанию системные; тест подставляет фиксированное время:
+  /// иначе два отчёта, построенные по разные стороны границы минуты,
+  /// различаются этой строкой, и сравнение «отчёт не изменился» падает.
+  final DateTime Function() now;
+
   const ReportBuilder({
     required this.mode,
     required this.calcMode,
@@ -84,6 +90,7 @@ class ReportBuilder {
     this.sizeName,
     this.constructionC,
     this.photos = const [],
+    this.now = DateTime.now,
   });
 
   static final _dateFmt = DateFormat('dd.MM.yyyy HH:mm');
@@ -159,7 +166,7 @@ class ReportBuilder {
     final b = StringBuffer()
       ..writeln('КАЛЬКУЛЯТОР КАРТРИДЖНЫХ ФИЛЬТРОВ v4.11')
       ..writeln(modeTitleFor(mode, calcMode))
-      ..writeln(_dateFmt.format(DateTime.now()));
+      ..writeln(_dateFmt.format(now()));
     // #89: отдельный абзац до входных данных — только при предупреждении.
     final warning = _provisionalWarning;
     if (warning != null) {
@@ -291,7 +298,7 @@ class ReportBuilder {
                 style: pw.TextStyle(font: bold, fontSize: 16)),
             pw.SizedBox(height: 4),
             pw.Text(
-                '${modeTitleFor(mode, calcMode)} · ${_dateFmt.format(DateTime.now())}',
+                '${modeTitleFor(mode, calcMode)} · ${_dateFmt.format(now())}',
                 style: pw.TextStyle(font: font, fontSize: 10)),
             // #89: заметный блок под заголовком, до входных данных —
             // жирным, в рамке цвета предупреждения, не мелким шрифтом.

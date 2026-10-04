@@ -71,6 +71,10 @@ class ModeScreen extends StatefulWidget {
   /// Файловое хранилище фото типоразмеров (#61); null — лента фото скрыта.
   final SizePhotoStore? sizePhotos;
 
+  /// Часы отчёта (#188): дата и время построения сводки и PDF. null —
+  /// системные; тесты подставляют фиксированное время.
+  final DateTime Function()? reportClock;
+
   const ModeScreen({
     super.key,
     required this.mode,
@@ -82,6 +86,7 @@ class ModeScreen extends StatefulWidget {
     this.materials,
     this.dust,
     this.sizePhotos,
+    this.reportClock,
   });
 
   @override
@@ -694,6 +699,7 @@ class _ModeScreenState extends State<ModeScreen>
       sizeName: _selectedCard?.name,
       constructionC: _constructionCOverride,
       photos: photoFiles,
+      now: widget.reportClock ?? DateTime.now,
     );
     final choice = await showModalBottomSheet<String>(
       context: context,

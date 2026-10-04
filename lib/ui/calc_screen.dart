@@ -51,6 +51,9 @@ class CalcScreen extends StatefulWidget {
   /// для заголовка AppBar в main.dart.
   final ValueChanged<int>? onShapeChanged;
 
+  /// Часы отчёта (#188), передаются экранам форм; null — системные.
+  final DateTime Function()? reportClock;
+
   const CalcScreen({
     super.key,
     required this.modes,
@@ -61,6 +64,7 @@ class CalcScreen extends StatefulWidget {
     this.dust,
     this.sizePhotos,
     this.onShapeChanged,
+    this.reportClock,
   });
 
   @override
@@ -190,6 +194,7 @@ class CalcScreenState extends State<CalcScreen> {
                   materials: widget.materials,
                   dust: widget.dust,
                   sizePhotos: widget.sizePhotos,
+                  reportClock: widget.reportClock,
                 ),
             ],
           ),
