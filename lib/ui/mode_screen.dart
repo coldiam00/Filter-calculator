@@ -5,19 +5,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
-import '../data/card_exchange.dart';
 import '../data/catalog_store.dart';
-import '../data/device_name.dart';
 import '../data/dust.dart';
 import '../data/material.dart';
 import '../data/param_bus.dart';
 import '../data/product_card.dart';
 import '../data/size_photo_store.dart';
 import '../engine/calculator.dart';
-import '../share/export_file_name.dart';
 import '../share/file_delivery.dart';
 import '../share/report.dart';
 import '../theme.dart';
+import 'card_actions.dart';
 import 'cartridge_diagram.dart';
 import 'fields.dart';
 import 'results_view.dart';
@@ -151,6 +149,11 @@ class _ModeScreenState extends State<ModeScreen>
   /// Выбранная карточка (#80); ручная правка → «(изменён)».
   String? _selectedCardName;
 
+  /// id выбранной карточки (#204, ревью #206): карточку переименовали в
+  /// «Базе» — экран находит её по id и берёт новое имя, выбор не
+  /// сбрасывается.
+  String? _selectedCardId;
+
   /// Черновик фото (#80): добавлены, но карточка ещё не сохранена.
   /// «Сохранить» закрепляет файлы за карточкой; «Новый расчёт» без
   /// сохранения удаляет файлы-сироты.
@@ -212,6 +215,9 @@ class _ModeScreenState extends State<ModeScreen>
     super.initState();
     _constructionCOverride = widget.initialValues?['constructionC'];
     _selectedCardName = widget.initialCardName;
+    _selectedCardId = widget.initialCardName == null
+        ? null
+        : widget.cards?.find(widget.initialCardName!)?.id;
     // Водящее поле открытой карточки (#63): восстанавливается из entry.
     if (widget.initialCardName != null) {
       _drivingKey = switch (
@@ -299,6 +305,7 @@ class _ModeScreenState extends State<ModeScreen>
   }
 
   void _onCatalogChanged() {
+    _followRenamedCard();
     // Открытая карточка владеет снимком, даже если её удалили из базы.
     if (_selectedCardName != null) {
       // Норма пыли карточки — своя (#164); у карточки без нормы она
@@ -682,6 +689,7 @@ class _ModeScreenState extends State<ModeScreen>
     if (!mounted) return;
     setState(() {
       _selectedCardName = card.name;
+      _selectedCardId = card.id;
       // Карточка открыта — дальше считает записанной нормой (#164).
       _cardDustNorm = card.dustNorm;
       _draftPhotos = []; // черновик закреплён за карточкой
@@ -780,6 +788,22 @@ class _ModeScreenState extends State<ModeScreen>
           .where((c) => c.shapeEnum == widget.mode.shape)
           .toList();
 
+  /// Выбранную карточку переименовали в другом месте (широкая «База»,
+  /// #204): под прежним именем её нет, но есть с тем же id — выбор
+  /// переходит на новое имя.
+  void _followRenamedCard() {
+    final id = _selectedCardId;
+    final store = widget.cards;
+    if (id == null || store == null || _selectedCardName == null) return;
+    if (store.find(_selectedCardName!)?.id == id) return;
+    for (final c in store.items) {
+      if (c.id == id) {
+        _selectedCardName = c.name;
+        return;
+      }
+    }
+  }
+
   /// Выбранная карточка этой формы; null — не выбрана / удалена из
   /// базы / не принадлежит форме режима.
   ProductCard? get _selectedCard {
@@ -851,7 +875,10 @@ class _ModeScreenState extends State<ModeScreen>
     widget.bus.update('aggressive', c.aggressive, this);
     final dust = _dustTypeName;
     if (dust != null) widget.bus.update('dustType', dust, this);
-    setState(() => _selectedCardName = c.name);
+    setState(() {
+      _selectedCardName = c.name;
+      _selectedCardId = c.id;
+    });
     _recalc();
   }
 
@@ -903,80 +930,31 @@ class _ModeScreenState extends State<ModeScreen>
     );
   }
 
-  /// Экспорт выбранной карточки в файл обмена (#106 ч.2): карточка +
-  /// только её снимки, дальше — тот же «Поделиться», что у PDF.
+  /// Экспорт выбранной карточки в файл обмена (#106 ч.2) — общее
+  /// действие с «Базой» (#204), см. [exportCardFile].
   Future<void> _exportSelectedCard() async {
     final c = _selectedCard;
     final photos = widget.sizePhotos;
     if (c == null || photos == null) return;
-    try {
-      final photoPaths = <String>[];
-      for (final p in c.photos) {
-        final f = await photos.fileFor(p);
-        if (f.existsSync()) photoPaths.add(f.path);
-      }
-      final bytes = await compute(buildExchangeArchiveScopedTask, (
-        <Map<String, dynamic>>[c.toJson()],
-        photoPaths,
-        // #193: откуда и когда файл — в manifest.json.
-        ExchangeSource(device: currentDeviceName, exportedAt: DateTime.now()),
-        // #201: одна карточка — «нет в файле» на приёмнике не считается.
-        ExchangeScope.card,
-      ));
-      final delivery = await deliverFile(
-          bytes: bytes,
-          // #193: имя говорит, откуда и когда файл.
-          fileName: exportFileName('карточка', kExchangeFileExtension),
-          shareText: 'Карточка «${c.name}»');
-      if (mounted) showFileDeliveryResult(context, delivery);
-    } catch (e) {
-      if (mounted) _showCardError('Ошибка экспорта: $e');
-    }
+    await exportCardFile(context, c, photos);
   }
 
   /// Переименовать выбранную карточку (#60 → #80): диалог с текущим
   /// именем; выбор сохраняется за переименованной записью. Фото и
-  /// комментарий не трогаются (#78, copyWith).
+  /// комментарий не трогаются (#78, copyWith). Общее действие с «Базой»
+  /// (#204), см. [renameCard].
   Future<void> _renameSelectedCard() async {
     final store = widget.cards;
     final c = _selectedCard;
     if (store == null || c == null) return;
-    final name = await showDialog<String>(
-      context: context,
-      builder: (ctx) => _SizeNameDialog(
-        title: 'Переименовать карточку',
-        initialValue: c.name,
-        confirmLabel: 'Переименовать',
-        helperText: 'Данные карточки не изменятся — только название',
-      ),
-    );
-    if (name == null) return; // отмена
-    // #193: переименование — изменение карточки.
-    final renamed = c.copyWith(name: name.trim(), updatedAt: DateTime.now());
-    if (normalizeEntryName(renamed.name).isEmpty) {
-      if (mounted) _showCardError('Пустое название');
-      return;
-    }
-    if (store.nameExists(normalizeEntryName(renamed.name), except: c.name)) {
-      if (mounted) _showCardError('Карточка с таким именем уже есть');
-      return; // конфликт имён — блокируем
-    }
-    // #108: отказ записи — понятное сообщение, не молчание.
-    try {
-      await store.update(c.name, renamed);
-    } catch (e) {
-      if (mounted) _showCardError('Не удалось переименовать карточку: $e');
-      return;
-    }
-    if (!mounted) return; // #104: пересоздание экрана во время записи
-    setState(() => _selectedCardName = renamed.name);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text('Карточка переименована в «${renamed.name}»'),
-            duration: const Duration(seconds: 2)),
-      );
-    }
+    await renameCard(context, store, c,
+        // #104: пересоздание экрана во время записи — renameCard не
+        // вызывает onRenamed, если контекст уже не смонтирован.
+        onRenamed: (renamed) =>
+            setState(() {
+              _selectedCardName = renamed.name;
+              _selectedCardId = renamed.id;
+            }));
   }
 
   /// Перезаписать выбранную карточку текущим состоянием формы (#60 →
@@ -1072,6 +1050,7 @@ class _ModeScreenState extends State<ModeScreen>
     if (!mounted) return; // #104: пересоздание экрана во время записи
     setState(() {
       _selectedCardName = null;
+      _selectedCardId = null;
       _cardDustNorm = null; // карточки нет — норма живая (#164)
     });
     _recalc();
@@ -1124,6 +1103,7 @@ class _ModeScreenState extends State<ModeScreen>
       _aggressive = false;
       _constructionCOverride = null;
       _selectedCardName = null;
+      _selectedCardId = null;
       _draftPhotos = [];
       // Водящее — снова β, каноническое N сброшено (#63).
       _drivingKey = 'beta';
@@ -2494,63 +2474,6 @@ class _SaveCardDialogState extends State<_SaveCardDialog> {
         FilledButton(
           onPressed: _submit,
           child: const Text('Сохранить'),
-        ),
-      ],
-    );
-  }
-}
-
-/// Диалог ввода имени нового типоразмера (#27).
-class _SizeNameDialog extends StatefulWidget {
-  const _SizeNameDialog({
-    this.title = 'Сохранить размеры как типоразмер',
-    this.initialValue,
-    this.confirmLabel = 'Сохранить',
-    this.helperText =
-        'Сохранятся высота, крышки и диаметры текущего расчёта',
-  });
-
-  final String title;
-  final String? initialValue;
-  final String confirmLabel;
-  final String helperText;
-
-  @override
-  State<_SizeNameDialog> createState() => _SizeNameDialogState();
-}
-
-class _SizeNameDialogState extends State<_SizeNameDialog> {
-  late final TextEditingController _controller =
-      TextEditingController(text: widget.initialValue);
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(widget.title),
-      content: TextField(
-        controller: _controller,
-        autofocus: true,
-        decoration: InputDecoration(
-          labelText: 'Название',
-          hintText: 'Например: ФВ-450',
-          helperText: widget.helperText,
-        ),
-        onSubmitted: (v) => Navigator.pop(context, v),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Отмена'),
-        ),
-        FilledButton(
-          onPressed: () => Navigator.pop(context, _controller.text),
-          child: Text(widget.confirmLabel),
         ),
       ],
     );

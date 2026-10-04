@@ -265,7 +265,8 @@ class _HomeScreenState extends State<HomeScreen> {
             cards: _cards,
             photos: _sizePhotos,
             backups: _backups,
-            onOpen: _openFromBase),
+            onOpen: _openFromBase,
+            wide: wide),
       ];
 
   /// Телефонная раскладка: AppBar с иконками, нижняя панель вкладок.
