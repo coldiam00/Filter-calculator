@@ -1501,10 +1501,21 @@ class _ModeScreenState extends State<ModeScreen>
       children: [
         DropdownButtonFormField<String>(
           initialValue: selected?.name,
+          // #184: без isExpanded длинное имя карточки (и подсказка пустой
+          // базы) переполняет поле на 320 px (как материал, #56; #182).
+          isExpanded: true,
           decoration: const InputDecoration(labelText: 'Карточка'),
-          hint: Text(cards.isEmpty
-              ? 'База пуста — сохраните текущий расчёт'
-              : 'Выбрать карточку'),
+          hint: Text(
+              cards.isEmpty
+                  ? 'База пуста — сохраните текущий расчёт'
+                  : 'Выбрать карточку',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis),
+          // Обязан вернуть столько же элементов в том же порядке, что items.
+          selectedItemBuilder: (context) => [
+            for (final c in cards)
+              Text(c.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ],
           items: [
             for (final c in cards)
               DropdownMenuItem(value: c.name, child: Text(c.name)),
