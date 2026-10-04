@@ -14,8 +14,10 @@ import '../data/size_photo_store.dart';
 import '../engine/calculator.dart';
 import '../share/export_file_name.dart';
 import '../share/file_delivery.dart';
+import 'card_actions.dart';
 import 'fields.dart';
 import 'not_in_file_screen.dart';
+import 'wide_layout.dart';
 
 /// Экран «База» (#80): список карточек продукта с миниатюрами фото.
 /// Заменяет вкладку «История»: открытие карточки восстанавливает расчёт
@@ -31,12 +33,17 @@ class BaseScreen extends StatefulWidget {
   /// файлом базы (в продакшне это папка данных приложения).
   final DataBackups? backups;
 
+  /// Широкая раскладка (#204): таблица с сортировкой и панель выбранной
+  /// карточки. false — телефонный список, как был.
+  final bool wide;
+
   const BaseScreen({
     super.key,
     required this.cards,
     required this.photos,
     required this.onOpen,
     this.backups,
+    this.wide = false,
   });
 
   @override
@@ -50,6 +57,7 @@ class BaseScreenState extends State<BaseScreen> {
   /// расходятся ни в каком состоянии.
   final _search = TextEditingController();
   static final _dateFmt = DateFormat('dd.MM.yyyy HH:mm');
+  static final _dayFmt = DateFormat('dd.MM.yyyy');
 
   DataBackups get _backups =>
       widget.backups ?? DataBackups.besideFile(widget.cards.workingFile);
@@ -69,6 +77,8 @@ class BaseScreenState extends State<BaseScreen> {
   }
 
   void _onChanged() {
+    // Итоги широкой таблицы (#204) — по новым версиям карточек.
+    _results.clear();
     // #191: база опустела — искать нечего, поиск сбрасывается: новая
     // карточка должна быть видна сразу, а не прятаться за старым запросом.
     if (widget.cards.items.isEmpty && _search.text.isNotEmpty) {
@@ -443,13 +453,13 @@ class BaseScreenState extends State<BaseScreen> {
     }
   }
 
-  /// Миниатюра первого фото карточки; без фото — плейсхолдер.
-  Widget _thumb(ProductCard c) {
-    const side = 56.0;
+  /// Миниатюра первого фото карточки; без фото — плейсхолдер. Размер по
+  /// умолчанию — телефонный список; таблица широкой «Базы» — меньше.
+  Widget _thumb(ProductCard c, {double width = 56, double height = 56}) {
     if (c.photos.isEmpty) {
       return Container(
-        width: side,
-        height: side,
+        width: width,
+        height: height,
         decoration: BoxDecoration(
           color: Theme.of(context).colorScheme.surfaceContainerHighest,
           borderRadius: BorderRadius.circular(8),
@@ -465,14 +475,14 @@ class BaseScreenState extends State<BaseScreen> {
           final f = snap.data;
           if (f == null || !f.existsSync()) {
             return Container(
-              width: side,
-              height: side,
+              width: width,
+              height: height,
               color: Theme.of(ctx).colorScheme.surfaceContainerHighest,
               child: const Icon(Icons.broken_image_outlined),
             );
           }
           return Image.file(f,
-              width: side, height: side, fit: BoxFit.cover);
+              width: width, height: height, fit: BoxFit.cover);
         },
       ),
     );
@@ -483,6 +493,7 @@ class BaseScreenState extends State<BaseScreen> {
     if (!widget.cards.isLoaded) {
       return const Center(child: CircularProgressIndicator());
     }
+    if (widget.wide) return _buildWide(context);
     if (widget.cards.items.isEmpty) {
       // SingleChildScrollView: с плашкой о повреждении (#104) содержимое
       // может не поместиться по высоте — пусть прокручивается.
@@ -643,6 +654,679 @@ class BaseScreenState extends State<BaseScreen> {
               ),
       ),
     ]);
+  }
+  // --- Широкая раскладка (#204) ---
+  //
+  // Та же база, тот же поиск (#191), тот же импорт с диалогами и копиями
+  // (#193, #201), то же удаление; таблица вместо списка и панель
+  // выбранной карточки. Двойной щелчок по строке — «Открыть в расчёте».
+
+  /// Фильтр по форме; null — все формы.
+  FilterShape? _shapeFilter;
+
+  /// Сортировка таблицы: колонка и направление; по умолчанию — по
+  /// названию.
+  BaseColumn _sortColumn = BaseColumn.name;
+  bool _sortAscending = true;
+
+  /// Выбранная карточка — по id: переживает переименование.
+  String? _selectedId;
+
+  /// Фото, показанное крупно в панели (индекс в фото карточки).
+  int _panelPhoto = 0;
+
+  /// Итоги карточек для колонок A, N и панели: считаются один раз на
+  /// версию карточки (ключ — сам объект, карточки неизменяемые).
+  final Map<ProductCard, CalcResult?> _results = Map.identity();
+
+  CalcResult? _resultOf(ProductCard c) =>
+      _results.putIfAbsent(c, () => cardResult(c));
+
+  ProductCard? get _selected {
+    final id = _selectedId;
+    if (id == null) return null;
+    for (final c in widget.cards.items) {
+      if (c.id == id) return c;
+    }
+    return null;
+  }
+
+  /// Видимые строки: поиск (как на телефоне) + фильтр по форме,
+  /// отсортированные по выбранной колонке.
+  List<ProductCard> get _wideRows {
+    final filter = _shapeFilter;
+    final rows = [
+      for (final c in _visible)
+        if (filter == null || c.shapeEnum == filter) c,
+    ];
+    final dir = _sortAscending ? 1 : -1;
+    rows.sort((a, b) {
+      final ka = _sortKey(a), kb = _sortKey(b);
+      // Пустые значения — в конце при любом направлении.
+      if (ka == null || kb == null) {
+        if (ka == null && kb == null) return 0;
+        return ka == null ? 1 : -1;
+      }
+      final r = Comparable.compare(ka, kb) * dir;
+      return r != 0
+          ? r
+          : a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    });
+    return rows;
+  }
+
+  Comparable<dynamic>? _sortKey(ProductCard c) => switch (_sortColumn) {
+        BaseColumn.photo => c.photos.length,
+        BaseColumn.name => c.name.toLowerCase(),
+        BaseColumn.shape => c.shapeEnum?.index,
+        BaseColumn.size => c.values['height'],
+        BaseColumn.area => _resultOf(c)?.area,
+        BaseColumn.count => _resultOf(c)?.pleatCount,
+        BaseColumn.material => c.material.name.toLowerCase(),
+        BaseColumn.updated => c.updatedAt,
+        BaseColumn.comment => (c.comment == null || c.comment!.isEmpty)
+            ? null
+            : c.comment!.toLowerCase(),
+      } as Comparable<dynamic>?;
+
+  void _sortBy(BaseColumn column) {
+    setState(() {
+      if (_sortColumn == column) {
+        _sortAscending = !_sortAscending;
+      } else {
+        _sortColumn = column;
+        _sortAscending = true;
+      }
+    });
+  }
+
+  void _open(ProductCard c) {
+    if (c.shapeEnum == null) return; // неизвестная форма — недоступна (#63)
+    widget.onOpen(c);
+  }
+
+  Widget _buildWide(BuildContext context) {
+    return LayoutBuilder(builder: (context, constraints) {
+      final panel = (constraints.maxWidth * 0.3).clamp(320.0, 520.0);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _wideHeader(context),
+          const Divider(height: 1),
+          ..._storageBanners(context),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.all(kWideColumnGap),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: Card(child: _wideTable(context))),
+                  const SizedBox(width: kWideColumnGap),
+                  SizedBox(
+                    width: panel,
+                    child: Card(child: _widePanel(context)),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      );
+    });
+  }
+
+  /// Плашки о повреждении (#104) и отказе записи (#112) — те же тексты,
+  /// что над телефонным списком.
+  List<Widget> _storageBanners(BuildContext context) => [
+        if (widget.cards.loadError != null)
+          Container(
+            width: double.infinity,
+            color: Theme.of(context).colorScheme.errorContainer,
+            padding: const EdgeInsets.all(12),
+            child: Text(
+              'База повреждена и не читается — показаны заводские данные '
+              '(пусто). Файл на устройстве сохранён и не перезаписан, его '
+              'можно восстановить вручную.',
+              style: TextStyle(
+                  color: Theme.of(context).colorScheme.onErrorContainer),
+            ),
+          ),
+        if (widget.cards.loadError == null && widget.cards.saveError != null)
+          Container(
+            width: double.infinity,
+            color: Theme.of(context).colorScheme.errorContainer,
+            padding: const EdgeInsets.all(12),
+            child: Text(
+              'База прочитана, но обновить рабочий файл не удалось '
+              '(закончилось место?). Список актуален; изменения будут '
+              'сохранены при следующей успешной записи.',
+              style: TextStyle(
+                  color: Theme.of(context).colorScheme.onErrorContainer),
+            ),
+          ),
+      ];
+
+  /// Шапка: поиск, фильтр по форме, «Импорт из файла…» (всегда, и при
+  /// пустой базе — #198) и «Экспорт базы».
+  Widget _wideHeader(BuildContext context) {
+    final all = widget.cards.items;
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+          horizontal: kWideColumnGap, vertical: 12),
+      child: Row(
+        key: kWideBaseHeaderKey,
+        children: [
+          Flexible(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: TextField(
+                controller: _search,
+                decoration: InputDecoration(
+                  prefixIcon: const Icon(Icons.search),
+                  hintText: 'Поиск по имени или комментарию',
+                  isDense: true,
+                  suffixIcon: _search.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Сбросить поиск',
+                          icon: const Icon(Icons.clear),
+                          onPressed: _search.clear,
+                        ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          for (final (shape, label) in <(FilterShape?, String)>[
+            (null, 'Все · ${all.length}'),
+            for (final m in kModes) (m.shape, m.shortTitle),
+          ]) ...[
+            ChoiceChip(
+              label: Text(label),
+              selected: _shapeFilter == shape,
+              showCheckmark: false,
+              onSelected: (_) => setState(() => _shapeFilter = shape),
+            ),
+            const SizedBox(width: 6),
+          ],
+          const Spacer(),
+          OutlinedButton.icon(
+            onPressed: _importBase,
+            icon: const Icon(Icons.file_download_outlined),
+            label: const Text('Импорт из файла…'),
+          ),
+          const SizedBox(width: 8),
+          // Пустую базу выгружать нечего — как на телефоне, где у пустой
+          // базы экспорта нет.
+          FilledButton.tonalIcon(
+            onPressed: all.isEmpty ? null : _exportBase,
+            icon: const Icon(Icons.ios_share),
+            label: const Text('Экспорт базы (.fcards)'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Ширины колонок таблицы: фиксированные (px) или доли остатка.
+  static const _columnWidths = <BaseColumn, (double?, int)>{
+    BaseColumn.photo: (64, 0),
+    BaseColumn.name: (null, 3),
+    BaseColumn.shape: (84, 0),
+    BaseColumn.size: (136, 0),
+    BaseColumn.area: (80, 0),
+    BaseColumn.count: (60, 0),
+    BaseColumn.material: (96, 0),
+    BaseColumn.updated: (104, 0),
+    BaseColumn.comment: (null, 2),
+  };
+
+  static const _numeric = {BaseColumn.area, BaseColumn.count};
+
+  /// Ячейка: фиксированная ширина или доля; текст — одной строкой с
+  /// многоточием (полный — в панели справа).
+  Widget _cell(BaseColumn column, Widget child) {
+    final (width, flex) = _columnWidths[column]!;
+    final padded = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: Align(
+        alignment: _numeric.contains(column)
+            ? Alignment.centerRight
+            : Alignment.centerLeft,
+        child: child,
+      ),
+    );
+    return width != null
+        ? SizedBox(width: width, child: padded)
+        : Expanded(flex: flex, child: padded);
+  }
+
+  Widget _cellText(String text, {TextStyle? style}) => Text(text,
+      maxLines: 1, overflow: TextOverflow.ellipsis, softWrap: false,
+      style: style);
+
+  Widget _wideTable(BuildContext context) {
+    final theme = Theme.of(context);
+    final all = widget.cards.items;
+    final rows = _wideRows;
+    final headerStyle = theme.textTheme.labelMedium
+        ?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    Widget body;
+    if (all.isEmpty) {
+      body = Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Icon(Icons.inventory_2_outlined, size: 64, color: theme.hintColor),
+          const SizedBox(height: 12),
+          const Text('База пуста'),
+          const SizedBox(height: 4),
+          Text('Сохраняйте карточки кнопкой «Сохранить» на экране расчёта '
+              'или загрузите базу: «Импорт из файла…»',
+              style: theme.textTheme.bodySmall),
+        ]),
+      );
+    } else if (rows.isEmpty) {
+      body = Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Text('Ничего не найдено'),
+          const SizedBox(height: 8),
+          TextButton.icon(
+            onPressed: () {
+              _search.clear();
+              setState(() => _shapeFilter = null);
+            },
+            icon: const Icon(Icons.clear),
+            label: const Text('Сбросить поиск'),
+          ),
+        ]),
+      );
+    } else {
+      body = ListView.builder(
+        key: kWideBaseTableKey,
+        itemCount: rows.length,
+        itemExtent: 52,
+        itemBuilder: (ctx, i) => _wideRow(ctx, rows[i]),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          height: 44,
+          color: theme.colorScheme.surfaceContainerHigh,
+          child: Row(children: [
+            for (final column in BaseColumn.values)
+              _cell(
+                column,
+                InkWell(
+                  key: ValueKey('base-sort-${column.name}'),
+                  onTap: () => _sortBy(column),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Flexible(
+                        child: _cellText(column.label, style: headerStyle)),
+                    if (_sortColumn == column)
+                      Icon(
+                        _sortAscending
+                            ? Icons.arrow_upward
+                            : Icons.arrow_downward,
+                        size: 14,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                  ]),
+                ),
+              ),
+          ]),
+        ),
+        const Divider(height: 1),
+        Expanded(child: body),
+        const Divider(height: 1),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Text(
+            'Карточек: ${rows.length}'
+            '${rows.length != all.length ? ' из ${all.length}' : ''} · '
+            'двойной щелчок — открыть в расчёте · щелчок по заголовку — '
+            'сортировка',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall
+                ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _wideRow(BuildContext context, ProductCard c) {
+    final theme = Theme.of(context);
+    final selected = c.id == _selectedId;
+    final r = _resultOf(c);
+    final secondary = theme.textTheme.bodyMedium
+        ?.copyWith(color: theme.colorScheme.onSurfaceVariant);
+    return Material(
+      key: ValueKey('base-row-${c.id}'),
+      color: selected
+          ? theme.colorScheme.secondaryContainer
+          : Colors.transparent,
+      child: InkWell(
+        onTap: () => setState(() {
+          _selectedId = c.id;
+          _panelPhoto = 0;
+        }),
+        onDoubleTap: () => _open(c),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border(
+                bottom:
+                    BorderSide(color: theme.colorScheme.outlineVariant)),
+          ),
+          child: Row(children: [
+            _cell(BaseColumn.photo, _thumb(c, width: 48, height: 36)),
+            _cell(
+                BaseColumn.name,
+                _cellText(c.name,
+                    style: const TextStyle(fontWeight: FontWeight.w500))),
+            _cell(BaseColumn.shape, _cellText(_shapeTitle(c))),
+            _cell(BaseColumn.size, _cellText(cardSizeText(c))),
+            _cell(BaseColumn.area,
+                _cellText(r?.area == null ? '—' : r!.area!.toStringAsFixed(3))),
+            _cell(BaseColumn.count, _cellText('${r?.pleatCount ?? '—'}')),
+            _cell(BaseColumn.material, _cellText(c.material.name)),
+            // В таблице — дата; время — в панели справа.
+            _cell(BaseColumn.updated,
+                _cellText(_dayFmt.format(c.updatedAt), style: secondary)),
+            _cell(BaseColumn.comment,
+                _cellText(c.comment ?? '', style: secondary)),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  static String _shapeTitle(ProductCard c) {
+    final shape = c.shapeEnum;
+    if (shape == null) return 'недоступна';
+    return kModes.firstWhere((m) => m.shape == shape).shortTitle;
+  }
+
+  /// Панель выбранной карточки: фото, название, даты, комментарий,
+  /// сводка параметров и те же действия, что на телефоне.
+  Widget _widePanel(BuildContext context) {
+    final c = _selected;
+    final theme = Theme.of(context);
+    if (c == null) {
+      return Center(
+        child: Text('Выберите карточку',
+            style: theme.textTheme.bodyLarge
+                ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+      );
+    }
+    final created = _dayFmt.format(c.createdAt);
+    final r = _resultOf(c);
+    String n(String key, [String unit = '']) {
+      final v = c.values[key];
+      if (v == null) return '—';
+      final t = v == v.roundToDouble() ? v.toStringAsFixed(0) : '$v';
+      return unit.isEmpty ? t : '$t $unit';
+    }
+
+    final groups = <(String, List<(String, String)>)>[
+      (
+        'Размеры и гофрировка',
+        [
+          ('Размеры, мм', cardSizeText(c)),
+          ('h (крышки)', n('capsHeight', 'мм')),
+          ('β · g · k_eff', '${n('beta')} · ${n('gap', 'мм')} · ${n('kEff')}'),
+        ]
+      ),
+      (
+        'Материал и условия',
+        [
+          ('Материал, t', '${c.material.name}, ${n('thickness', 'мм')}'),
+          (
+            'Режим · пыль',
+            '${c.workMode == WorkMode.pulse ? 'Импульсная' : 'Статический'}'
+                ' · ${c.dustType}'
+          ),
+          (
+            'Q · ΔP₀ доп.',
+            '${n('flow', 'м³/ч')} · ${c.dpAllowed.toStringAsFixed(0)} Па'
+          ),
+        ]
+      ),
+      (
+        'Итог',
+        [
+          (
+            'A · v · N',
+            r == null || r.errors.isNotEmpty
+                ? '—'
+                : '${r.area?.toStringAsFixed(3) ?? '—'} м² · '
+                    '${r.filtrationSpeed?.toStringAsFixed(2) ?? '—'} м/мин · '
+                    '${r.pleatCount ?? '—'} шт'
+          ),
+        ]
+      ),
+    ];
+    return SingleChildScrollView(
+      key: kWideBasePanelKey,
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _panelPhotos(context, c),
+          const SizedBox(height: 12),
+          SelectableText(c.name, style: theme.textTheme.titleLarge),
+          const SizedBox(height: 4),
+          Text(
+              '${_modeTitle(c)} · создана $created · '
+              'изменена ${_dateFmt.format(c.updatedAt)}',
+              style: theme.textTheme.bodySmall
+                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+          if (c.comment != null && c.comment!.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            SelectableText(c.comment!),
+          ],
+          for (final (title, rows) in groups) ...[
+            const SizedBox(height: 12),
+            Text(title,
+                style: theme.textTheme.labelLarge
+                    ?.copyWith(color: theme.colorScheme.primary)),
+            for (final (k, v) in rows)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 3),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      width: 130,
+                      child: Text(k,
+                          style: TextStyle(
+                              color: theme.colorScheme.onSurfaceVariant)),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(child: Text(v)),
+                  ],
+                ),
+              ),
+          ],
+          const SizedBox(height: 16),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            FilledButton.icon(
+              onPressed: c.shapeEnum == null ? null : () => _open(c),
+              icon: const Icon(Icons.calculate_outlined),
+              label: const Text('Открыть в расчёте'),
+            ),
+            FilledButton.tonalIcon(
+              onPressed: () => exportCardFile(context, c, widget.photos),
+              icon: const Icon(Icons.ios_share),
+              label: const Text('Экспорт карточки'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => renameCard(context, widget.cards, c),
+              icon: const Icon(Icons.edit_outlined),
+              label: const Text('Переименовать'),
+            ),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                  foregroundColor: theme.colorScheme.error),
+              onPressed: () => _remove(c),
+              icon: const Icon(Icons.delete_outline),
+              label: const Text('Удалить'),
+            ),
+          ]),
+        ],
+      ),
+    );
+  }
+
+  /// Фото карточки в панели: крупно выбранное + ленточка миниатюр.
+  Widget _panelPhotos(BuildContext context, ProductCard c) {
+    final scheme = Theme.of(context).colorScheme;
+    if (c.photos.isEmpty) {
+      return Container(
+        height: 160,
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        alignment: Alignment.center,
+        child: Text('Фото нет',
+            style: TextStyle(color: scheme.onSurfaceVariant)),
+      );
+    }
+    final index = _panelPhoto.clamp(0, c.photos.length - 1);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(10),
+          child: SizedBox(
+            height: 240,
+            child: _photo(c.photos[index], BoxFit.contain),
+          ),
+        ),
+        if (c.photos.length > 1) ...[
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 48,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                for (var i = 0; i < c.photos.length; i++)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: InkWell(
+                      onTap: () => setState(() => _panelPhoto = i),
+                      borderRadius: BorderRadius.circular(6),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(6),
+                        child: SizedBox(
+                            width: 64,
+                            height: 48,
+                            child: _photo(c.photos[i], BoxFit.cover)),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _photo(String name, BoxFit fit) => FutureBuilder<File>(
+        future: widget.photos.fileFor(name),
+        builder: (ctx, snap) {
+          final f = snap.data;
+          if (f == null || !f.existsSync()) {
+            return ColoredBox(
+              color: Theme.of(ctx).colorScheme.surfaceContainerHighest,
+              child: const Center(child: Icon(Icons.broken_image_outlined)),
+            );
+          }
+          return Image.file(f, fit: fit);
+        },
+      );
+}
+
+/// Колонки таблицы «Базы» широкой раскладки (#204).
+enum BaseColumn {
+  photo('Фото'),
+  name('Название'),
+  shape('Форма'),
+  size('Размеры, мм'),
+  area('A, м²'),
+  count('N, шт'),
+  material('Материал'),
+  updated('Изменена'),
+  comment('Комментарий');
+
+  final String label;
+  const BaseColumn(this.label);
+}
+
+/// Ключи широкой «Базы» — для тестов.
+const kWideBaseHeaderKey = ValueKey<String>('wide-base-header');
+const kWideBaseTableKey = ValueKey<String>('wide-base-table');
+const kWideBasePanelKey = ValueKey<String>('wide-base-panel');
+
+/// Размеры карточки одной строкой: «600 × ⌀400/260» (цилиндр), «1000 ×
+/// ⌀338/225» (конус: верх/низ), «660 × 365×289» (овал: оси).
+String cardSizeText(ProductCard c) {
+  String n(String key) {
+    final v = c.values[key];
+    if (v == null) return '—';
+    return v == v.roundToDouble() ? v.toStringAsFixed(0) : '$v';
+  }
+
+  return switch (c.shapeEnum) {
+    FilterShape.cylinder => '${n('height')} × ⌀${n('dOut')}/${n('dIn')}',
+    FilterShape.cone =>
+      '${n('height')} × ⌀${n('dOutTop')}/${n('dOutBottom')}',
+    FilterShape.oval => '${n('height')} × ${n('aOut')}×${n('bOut')}',
+    null => '—',
+  };
+}
+
+/// Итог карточки для таблицы и панели «Базы» (#204): то же ядро и та же
+/// сборка входов ([ModeDef.buildInputs]), что у экрана расчёта, с
+/// условиями карточки. Режим — по сохранённому в карточке N: его экран
+/// записывает в поле при каждом пересчёте (#63), поэтому A, v и N те же,
+/// что покажет «Расчёт» после открытия. Нет N (карточка старого формата)
+/// или он не считается — по водящему полю карточки. null — неизвестная
+/// форма или ошибка ввода.
+CalcResult? cardResult(ProductCard c) {
+  final shape = c.shapeEnum;
+  if (shape == null) return null;
+  final mode = kModes.firstWhere((m) => m.shape == shape);
+  final values = cardValuesForOpen(c);
+  final entryKey = switch (c.entryEnum) {
+    CardEntry.area => 'targetArea',
+    CardEntry.count => 'pleatCount',
+    CardEntry.density => 'pleatDensity',
+    CardEntry.beta => 'beta',
+  };
+  CalcResult run(String driving) => FilterCalculator.calculate(
+        mode.buildInputs(
+          values,
+          driving: driving,
+          constructionC: c.constructionC,
+          material: c.material,
+          workMode: c.workMode,
+          dustNorm: effectiveDustNorm(c.workMode, c.dustNorm?.vNorm),
+          aggressive: c.aggressive,
+        ),
+      );
+  try {
+    if ((values['pleatCount'] ?? 0) > 0) {
+      final byN = run('pleatCount');
+      if (byN.errors.isEmpty) return byN;
+    }
+    final r = run(entryKey);
+    return r.errors.isEmpty ? r : null;
+  } catch (_) {
+    return null;
   }
 }
 

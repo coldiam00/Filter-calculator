@@ -16,13 +16,16 @@
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:filter_calculator/data/product_card.dart';
 import 'package:filter_calculator/main.dart';
 import 'package:filter_calculator/theme.dart';
 import 'package:filter_calculator/ui/calc_screen.dart';
+import 'package:filter_calculator/ui/fields.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -61,6 +64,17 @@ Future<void> _loadFonts() async {
   }
 }
 
+/// Снимок «изделия» для карточки: градиент 640×480.
+List<int> _jpeg() {
+  final im = img.Image(width: 640, height: 480);
+  for (var y = 0; y < 480; y++) {
+    for (var x = 0; x < 640; x++) {
+      im.setPixelRgb(x, y, 60 + x * 120 ~/ 640, 90 + y * 100 ~/ 480, 140);
+    }
+  }
+  return img.encodeJpg(im);
+}
+
 Future<void> _shot(WidgetTester tester, String name) async {
   final boundary = tester.renderObject<RenderRepaintBoundary>(
       find.byKey(const ValueKey('shot')));
@@ -86,7 +100,10 @@ Future<void> settle(WidgetTester tester) async {
         () => Future<void>.delayed(const Duration(milliseconds: 10)));
     await tester.pump();
   }
+  // Чтение файлов фото и декодирование — в реальной зоне.
   for (var i = 0; i < 10; i++) {
+    await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)));
     await tester.pump(const Duration(milliseconds: 100));
   }
 }
@@ -186,6 +203,48 @@ void main() {
       await settle(tester);
       await _shot(tester, 'calc_cylinder_$name');
     }
+
+    // «База»: по карточке на форму, у первой — фото и комментарий.
+    final calc =
+        tester.widget<CalcScreen>(find.byType(CalcScreen, skipOffstage: false));
+    final photo = File('${docs.path}/photo.jpg')..writeAsBytesSync(_jpeg());
+    final photoName =
+        (await tester.runAsync(() => calc.sizePhotos!.add(photo.path)))!;
+    for (final (i, name, comment) in [
+      (0, 'ФЦ-600 / завод «Север»', 'Линия порошковой окраски, цех 2'),
+      (1, 'ФК-1000', null),
+      (2, 'ФО-660 овальный для бункера аспирации', null),
+    ]) {
+      final mode = kModes[i];
+      await tester.runAsync(() => calc.cards!.add(ProductCard(
+            name: name,
+            modeIndex: i,
+            shape: mode.shape.name,
+            values: {
+              for (final f in mode.fields)
+                if (f.key != 'pleatCount') f.key: f.defaultValue,
+            },
+            dustType: 'Порошковая окраска',
+            comment: comment,
+            photos: i == 0 ? [photoName] : const [],
+            createdAt: DateTime(2026, 10, 1 + i, 9, 30),
+          )));
+    }
+    tester.view.physicalSize = const Size(1920, 1000);
+    await settle(tester);
+    await tester.tap(find.descendant(
+        of: find.byType(NavigationRail), matching: find.text('База')));
+    await settle(tester);
+    await tester.tap(find.text('ФЦ-600 / завод «Север»'));
+    await tester.pump(const Duration(milliseconds: 400));
+    await settle(tester);
+    await _shot(tester, 'base_1920');
+    tester.view.physicalSize = const Size(1280, 800);
+    await settle(tester);
+    await _shot(tester, 'base_1280');
+    await tester.tap(find.descendant(
+        of: find.byType(NavigationRail), matching: find.text('Расчёт')));
+    await settle(tester);
 
     tester.view.physicalSize = const Size(1279, 800);
     await settle(tester);
