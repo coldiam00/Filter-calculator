@@ -1605,7 +1605,7 @@ class _ModeScreenState extends State<ModeScreen>
       itemHeight: null,
       // Широкая раскладка (#204) — плотное поле, в ряд с толщиной.
       decoration: _dense(const InputDecoration(labelText: 'Материал'), dense),
-      hint: const Text('Выбрать из справочника'),
+      hint: const Text(kCatalogPickHint),
       // Закрытый селектор рисует выбранный пункт тем же виджетом,
       // что и список, — двухстрочный пункт вылез бы из поля ввода.
       // Обязан вернуть столько же элементов в том же порядке, что items.
@@ -1780,6 +1780,9 @@ class _ModeScreenState extends State<ModeScreen>
     );
   }
 
+  /// Подсказка списков материала и пыли, пока ничего не выбрано.
+  static const kCatalogPickHint = 'Выбрать из справочника';
+
   /// Оформление списка: в широкой раскладке — [wideDecoration] (#204).
   static InputDecoration _dense(InputDecoration d, bool dense) =>
       dense ? wideDecoration(d) : d;
@@ -1824,7 +1827,7 @@ class _ModeScreenState extends State<ModeScreen>
       // на узком экране (как материал, #56).
       isExpanded: true,
       decoration: _dense(const InputDecoration(labelText: 'Тип пыли'), dense),
-      hint: const Text('Выбрать из справочника'),
+      hint: const Text(kCatalogPickHint),
       // Те же видимые записи, что items (#171): столько же элементов
       // в том же порядке.
       selectedItemBuilder: (context) => [
@@ -2034,8 +2037,9 @@ class _ModeScreenState extends State<ModeScreen>
   /// подписи помещаются целиком (иначе блок в одну колонку).
   List<Widget> _wideInputs(BuildContext context, double width) {
     final inner = width - 2 * kWidePad;
-    bool fits(Iterable<String> labels) =>
-        labelsFitTwoColumns(context, inner, labels);
+    bool fits(Iterable<String> labels, [Iterable<String> hints = const []]) =>
+        labelsFitTwoColumns(context, inner, labels) &&
+        hintsFitTwoColumns(context, inner, hints);
     final geometry = [
       for (final f in widget.mode.fields)
         if (_geometryKeys.contains(f.key)) f,
@@ -2083,7 +2087,8 @@ class _ModeScreenState extends State<ModeScreen>
           title: 'Материал',
           children: [
             WideFieldGrid(
-              twoColumns: fits(['Материал', thickness.label]),
+              twoColumns: fits(['Материал', thickness.label],
+                  const [kCatalogPickHint]),
               children: [_materialDropdown(dense: true), _field(thickness)],
             ),
             if (m != null) _materialInfo(m),
@@ -2103,6 +2108,8 @@ class _ModeScreenState extends State<ModeScreen>
               flow.label,
               kDpAllowedField.label,
               kGasTemperatureField.label,
+            ], const [
+              kCatalogPickHint
             ]),
             children: [
               _workModeDropdown(dense: true),
