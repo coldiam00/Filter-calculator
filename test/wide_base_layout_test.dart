@@ -19,6 +19,7 @@ import 'package:filter_calculator/theme.dart';
 import 'package:filter_calculator/ui/base_screen.dart';
 import 'package:filter_calculator/ui/calc_screen.dart';
 import 'package:filter_calculator/ui/fields.dart';
+import 'package:filter_calculator/ui/results_view.dart';
 import 'package:filter_calculator/ui/wide_layout.dart';
 import 'package:flutter/gestures.dart' show kDoubleTapTimeout;
 import 'package:flutter/material.dart';
@@ -507,6 +508,9 @@ void main() {
         .instance.defaultBinaryMessenger
         .setMockMethodCallHandler(pathProvider, null));
 
+    CalcScreen calcOf(WidgetTester tester) => tester
+        .widget<CalcScreen>(find.byType(CalcScreen, skipOffstage: false));
+
     Future<List<CatalogStore<Object?>>> pumpApp(
         WidgetTester tester, Size size) async {
       tester.view.physicalSize = size;
@@ -569,6 +573,130 @@ void main() {
               .controller!
               .text,
           '1000');
+      await drainIo(tester, stores: stores);
+    });
+
+    Future<void> doubleClick(WidgetTester tester, Finder f) async {
+      await tester.tap(f);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(f);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> select(WidgetTester tester, String id) async {
+      await tester.tap(row(id));
+      await tester.pump(kDoubleTapTimeout);
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> openCalc(WidgetTester tester) async {
+      await tester.tap(find.descendant(
+          of: find.byType(NavigationRail), matching: find.text('Расчёт')));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('переименование в «Базе» не сбрасывает выбор в «Расчёте»; '
+        '«Обновить из текущих данных» пишет в неё (ревью #206)',
+        (tester) async {
+      final stores = await pumpApp(tester, const Size(1920, 1000));
+      final cards = calcOf(tester).cards!;
+      await openBase(tester);
+      await doubleClick(tester, row('b'));
+      final header = find.byKey(kWideHeaderKey);
+      expect(find.descendant(of: header, matching: find.text('Бета')),
+          findsOneWidget);
+
+      await openBase(tester);
+      await select(tester, 'b');
+      await tester.tap(find.text('Переименовать'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+          find.descendant(
+              of: find.byType(AlertDialog), matching: find.byType(TextField)),
+          'Бета-2');
+      await tester.tap(find.widgetWithText(FilledButton, 'Переименовать'));
+      await pumpUntil(
+          tester, () => cards.find('Бета-2') != null && !cards.isSaving);
+      await pumpReal(tester, 2);
+      await tester.pumpAndSettle();
+
+      await openCalc(tester);
+      expect(find.descendant(of: header, matching: find.text('Бета-2')),
+          findsOneWidget,
+          reason: 'в «Расчёте» выбрана та же карточка, под новым именем');
+      expect(find.descendant(of: header, matching: find.text('не выбрана')),
+          findsNothing);
+
+      await tester.enterText(
+          find.widgetWithText(TextField, 'Высота конуса по оси (L)'), '1100');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Обновить из текущих данных'));
+      await tester.pumpAndSettle();
+      expect(find.text('Записать текущие данные в «Бета-2»?'), findsOneWidget);
+      await tester.tap(find.text('Записать'));
+      await pumpUntil(tester,
+          () => cards.find('Бета-2')?.values['height'] == 1100 && !cards.isSaving);
+      await pumpReal(tester, 2);
+      final updated = cards.find('Бета-2')!;
+      expect(updated.id, 'b', reason: 'записано в ту же карточку');
+      expect(updated.values['height'], 1100);
+      expect(cards.find('Бета'), isNull, reason: 'новой карточки нет');
+      expect(cards.items, hasLength(3));
+      await drainIo(tester, stores: stores);
+    });
+
+    testWidgets('итог A·v·N в панели — из снимка карточки: правка материала '
+        'в справочнике его не меняет; совпадает с «Расчётом» после '
+        'открытия (ревью #206)', (tester) async {
+      final stores = await pumpApp(tester, const Size(1920, 1000));
+      final calc = calcOf(tester);
+      // Свой материал справочника (пример редактировать нельзя) и карточка
+      // с его снимком.
+      FilterMaterial mat(double t, double perm) => FilterMaterial(
+          name: 'Мат-Т', group: 'Полиэстер', density: 180, t: t, perm: perm);
+      await tester.runAsync(() async {
+        await calc.materials!.add(mat(0.46, 215));
+        await calc.cards!.add(card('Дельта',
+            id: 'd',
+            modeIndex: 0,
+            values: {'thickness': 0.46},
+            material: 'Мат-Т'));
+      });
+      await pumpUntil(tester,
+          () => !calc.materials!.isSaving && !calc.cards!.isSaving);
+      await pumpReal(tester, 2);
+      await tester.pumpAndSettle();
+      await openBase(tester);
+      await select(tester, 'd');
+      final panel = find.byKey(kWideBasePanelKey);
+      final totalFinder =
+          find.descendant(of: panel, matching: find.textContaining(' м/мин · '));
+      expect(totalFinder, findsOneWidget);
+      final before = tester.widget<Text>(totalFinder).data!;
+
+      // Справочный «Мат-Т» стал другим: проницаемость и толщина.
+      await tester.runAsync(
+          () => calc.materials!.update('Мат-Т', mat(1.2, 40)));
+      await pumpUntil(tester, () => !calc.materials!.isSaving);
+      await pumpReal(tester, 2);
+      await tester.pumpAndSettle();
+      expect(calc.materials!.find('Мат-Т')!.perm, 40,
+          reason: 'проба: справочник действительно изменился');
+      expect(tester.widget<Text>(totalFinder).data, before,
+          reason: 'итог считается из снимка карточки');
+
+      // Тот же итог в «Расчёте» после «Открыть в расчёте».
+      await tester.tap(find.text('Открыть в расчёте'));
+      await tester.pumpAndSettle();
+      final r = tester
+          .widget<ResultsView>(find.byWidgetPredicate(
+              (w) => w is ResultsView && w.part == ResultsPart.summary))
+          .result;
+      expect(
+          '${r.area!.toStringAsFixed(3)} м² · '
+          '${r.filtrationSpeed!.toStringAsFixed(2)} м/мин · '
+          '${r.pleatCount} шт',
+          before);
       await drainIo(tester, stores: stores);
     });
 

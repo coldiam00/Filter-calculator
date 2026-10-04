@@ -149,6 +149,11 @@ class _ModeScreenState extends State<ModeScreen>
   /// Выбранная карточка (#80); ручная правка → «(изменён)».
   String? _selectedCardName;
 
+  /// id выбранной карточки (#204, ревью #206): карточку переименовали в
+  /// «Базе» — экран находит её по id и берёт новое имя, выбор не
+  /// сбрасывается.
+  String? _selectedCardId;
+
   /// Черновик фото (#80): добавлены, но карточка ещё не сохранена.
   /// «Сохранить» закрепляет файлы за карточкой; «Новый расчёт» без
   /// сохранения удаляет файлы-сироты.
@@ -210,6 +215,9 @@ class _ModeScreenState extends State<ModeScreen>
     super.initState();
     _constructionCOverride = widget.initialValues?['constructionC'];
     _selectedCardName = widget.initialCardName;
+    _selectedCardId = widget.initialCardName == null
+        ? null
+        : widget.cards?.find(widget.initialCardName!)?.id;
     // Водящее поле открытой карточки (#63): восстанавливается из entry.
     if (widget.initialCardName != null) {
       _drivingKey = switch (
@@ -297,6 +305,7 @@ class _ModeScreenState extends State<ModeScreen>
   }
 
   void _onCatalogChanged() {
+    _followRenamedCard();
     // Открытая карточка владеет снимком, даже если её удалили из базы.
     if (_selectedCardName != null) {
       // Норма пыли карточки — своя (#164); у карточки без нормы она
@@ -680,6 +689,7 @@ class _ModeScreenState extends State<ModeScreen>
     if (!mounted) return;
     setState(() {
       _selectedCardName = card.name;
+      _selectedCardId = card.id;
       // Карточка открыта — дальше считает записанной нормой (#164).
       _cardDustNorm = card.dustNorm;
       _draftPhotos = []; // черновик закреплён за карточкой
@@ -778,6 +788,22 @@ class _ModeScreenState extends State<ModeScreen>
           .where((c) => c.shapeEnum == widget.mode.shape)
           .toList();
 
+  /// Выбранную карточку переименовали в другом месте (широкая «База»,
+  /// #204): под прежним именем её нет, но есть с тем же id — выбор
+  /// переходит на новое имя.
+  void _followRenamedCard() {
+    final id = _selectedCardId;
+    final store = widget.cards;
+    if (id == null || store == null || _selectedCardName == null) return;
+    if (store.find(_selectedCardName!)?.id == id) return;
+    for (final c in store.items) {
+      if (c.id == id) {
+        _selectedCardName = c.name;
+        return;
+      }
+    }
+  }
+
   /// Выбранная карточка этой формы; null — не выбрана / удалена из
   /// базы / не принадлежит форме режима.
   ProductCard? get _selectedCard {
@@ -849,7 +875,10 @@ class _ModeScreenState extends State<ModeScreen>
     widget.bus.update('aggressive', c.aggressive, this);
     final dust = _dustTypeName;
     if (dust != null) widget.bus.update('dustType', dust, this);
-    setState(() => _selectedCardName = c.name);
+    setState(() {
+      _selectedCardName = c.name;
+      _selectedCardId = c.id;
+    });
     _recalc();
   }
 
@@ -922,7 +951,10 @@ class _ModeScreenState extends State<ModeScreen>
         // #104: пересоздание экрана во время записи — renameCard не
         // вызывает onRenamed, если контекст уже не смонтирован.
         onRenamed: (renamed) =>
-            setState(() => _selectedCardName = renamed.name));
+            setState(() {
+              _selectedCardName = renamed.name;
+              _selectedCardId = renamed.id;
+            }));
   }
 
   /// Перезаписать выбранную карточку текущим состоянием формы (#60 →
@@ -1018,6 +1050,7 @@ class _ModeScreenState extends State<ModeScreen>
     if (!mounted) return; // #104: пересоздание экрана во время записи
     setState(() {
       _selectedCardName = null;
+      _selectedCardId = null;
       _cardDustNorm = null; // карточки нет — норма живая (#164)
     });
     _recalc();
@@ -1070,6 +1103,7 @@ class _ModeScreenState extends State<ModeScreen>
       _aggressive = false;
       _constructionCOverride = null;
       _selectedCardName = null;
+      _selectedCardId = null;
       _draftPhotos = [];
       // Водящее — снова β, каноническое N сброшено (#63).
       _drivingKey = 'beta';
