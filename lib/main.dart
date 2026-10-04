@@ -25,6 +25,7 @@ import 'ui/fields.dart';
 import 'ui/materials_screen.dart';
 import 'ui/mode_screen.dart' show publishCardToBus;
 import 'ui/settings_screen.dart';
+import 'ui/wide_layout.dart';
 
 void main() {
   runApp(const FilterCalculatorApp());
@@ -198,28 +199,77 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  // Справочники, настройки и «О калькуляторе» — отдельные экраны. Телефон
+  // открывает их иконками AppBar, широкая раскладка — панелью слева (#204).
+
+  void _openMaterials() => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) =>
+              MaterialsScreen(catalog: _materials, backups: _backups),
+        ),
+      );
+
+  void _openDust() => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => DustScreen(catalog: _dust, backups: _backups),
+        ),
+      );
+
+  void _openSettings() => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => SettingsScreen(
+            settings: _settings,
+            backups: _backups,
+            stores: [_cards, _materials, _dust],
+            photos: _sizePhotos,
+          ),
+        ),
+      );
+
+  void _openAbout() => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => Scaffold(
+            appBar: AppBar(title: const Text('О калькуляторе')),
+            body: const AboutScreen(),
+          ),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
-    final pages = <Widget>[
-      CalcScreen(
-        key: _calcKey,
-        modes: kModes,
-        bus: _bus,
-        velocityCeiling: () => _settings.velocityCeiling,
-        cards: _cards,
-        sizePhotos: _sizePhotos,
-        materials: _materials,
-        dust: _dust,
-        onShapeChanged: (_) => setState(() {}),
-      ),
-      BaseScreen(
-          key: _baseKey,
-          cards: _cards,
-          photos: _sizePhotos,
-          backups: _backups,
-          onOpen: _openFromBase),
-    ];
+    // #204: раскладка — по ширине окна, а не по ОС. Обе раскладки
+    // показывают ОДНИ И ТЕ ЖЕ CalcScreen и BaseScreen (глобальные ключи):
+    // смена ширины переносит их вместе с состоянием.
+    return LayoutBuilder(builder: (context, constraints) {
+      final wide = isWideLayout(constraints.maxWidth);
+      final body = IndexedStack(index: _index, children: _pages(wide));
+      return wide ? _wideScaffold(body) : _phoneScaffold(body);
+    });
+  }
 
+  List<Widget> _pages(bool wide) => <Widget>[
+        CalcScreen(
+          key: _calcKey,
+          modes: kModes,
+          bus: _bus,
+          velocityCeiling: () => _settings.velocityCeiling,
+          cards: _cards,
+          sizePhotos: _sizePhotos,
+          materials: _materials,
+          dust: _dust,
+          onShapeChanged: (_) => setState(() {}),
+          wide: wide,
+        ),
+        BaseScreen(
+            key: _baseKey,
+            cards: _cards,
+            photos: _sizePhotos,
+            backups: _backups,
+            onOpen: _openFromBase),
+      ];
+
+  /// Телефонная раскладка: AppBar с иконками, нижняя панель вкладок.
+  Widget _phoneScaffold(Widget body) {
     return Scaffold(
       appBar: AppBar(
         title: Text(_index == 0
@@ -229,51 +279,26 @@ class _HomeScreenState extends State<HomeScreen> {
           IconButton(
             icon: const Icon(Icons.menu_book_outlined),
             tooltip: 'Справочник материалов',
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) =>
-                    MaterialsScreen(catalog: _materials, backups: _backups),
-              ),
-            ),
+            onPressed: _openMaterials,
           ),
           IconButton(
             icon: const Icon(Icons.blur_on),
             tooltip: 'Справочник пыли',
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => DustScreen(catalog: _dust, backups: _backups),
-              ),
-            ),
+            onPressed: _openDust,
           ),
           IconButton(
             icon: const Icon(Icons.settings_outlined),
             tooltip: 'Настройки',
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => SettingsScreen(
-                  settings: _settings,
-                  backups: _backups,
-                  stores: [_cards, _materials, _dust],
-                  photos: _sizePhotos,
-                ),
-              ),
-            ),
+            onPressed: _openSettings,
           ),
           IconButton(
             icon: const Icon(Icons.info_outline),
             tooltip: 'О калькуляторе',
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => Scaffold(
-                  appBar: AppBar(title: const Text('О калькуляторе')),
-                  body: const AboutScreen(),
-                ),
-              ),
-            ),
+            onPressed: _openAbout,
           ),
         ],
       ),
-      body: IndexedStack(index: _index, children: pages),
+      body: body,
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
         onDestinationSelected: _onTabSelected,
@@ -283,6 +308,64 @@ class _HomeScreenState extends State<HomeScreen> {
           NavigationDestination(
               icon: Icon(Icons.inventory_2_outlined), label: 'База'),
         ],
+      ),
+    );
+  }
+
+  /// Широкая раскладка (#204): панель разделов слева, без AppBar и нижней
+  /// панели. Справочники и настройки — внизу панели.
+  Widget _wideScaffold(Widget body) {
+    return Scaffold(
+      body: SafeArea(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            NavigationRail(
+              selectedIndex: _index,
+              onDestinationSelected: _onTabSelected,
+              labelType: NavigationRailLabelType.all,
+              minWidth: kWideRailWidth,
+              destinations: const [
+                NavigationRailDestination(
+                    icon: Icon(Icons.calculate_outlined),
+                    label: Text('Расчёт')),
+                NavigationRailDestination(
+                    icon: Icon(Icons.inventory_2_outlined),
+                    label: Text('База')),
+              ],
+              trailingAtBottom: true,
+              trailing: Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Column(
+                  children: [
+                    WideRailAction(
+                        icon: Icons.menu_book_outlined,
+                        label: 'Материалы',
+                        tooltip: 'Справочник материалов',
+                        onPressed: _openMaterials),
+                    WideRailAction(
+                        icon: Icons.blur_on,
+                        label: 'Пыль',
+                        tooltip: 'Справочник пыли',
+                        onPressed: _openDust),
+                    WideRailAction(
+                        icon: Icons.settings_outlined,
+                        label: 'Настройки',
+                        tooltip: 'Настройки',
+                        onPressed: _openSettings),
+                    WideRailAction(
+                        icon: Icons.info_outline,
+                        label: 'О программе',
+                        tooltip: 'О калькуляторе',
+                        onPressed: _openAbout),
+                  ],
+                ),
+              ),
+            ),
+            const VerticalDivider(width: 1),
+            Expanded(child: body),
+          ],
+        ),
       ),
     );
   }

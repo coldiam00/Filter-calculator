@@ -54,6 +54,10 @@ class CalcScreen extends StatefulWidget {
   /// Часы отчёта (#188), передаются экранам форм; null — системные.
   final DateTime Function()? reportClock;
 
+  /// Широкая раскладка (#204): селектор формы — в шапке экрана формы,
+  /// экраны форм — в три колонки. Решает главный экран по ширине окна.
+  final bool wide;
+
   const CalcScreen({
     super.key,
     required this.modes,
@@ -65,6 +69,7 @@ class CalcScreen extends StatefulWidget {
     this.sizePhotos,
     this.onShapeChanged,
     this.reportClock,
+    this.wide = false,
   });
 
   @override
@@ -111,6 +116,12 @@ class CalcScreenState extends State<CalcScreen> {
   /// стиля. Никаких констант порога — критерий только измеренная ширина.
   bool _fitsSegmented(BuildContext context, double maxWidth) {
     if (maxWidth.isInfinite) return true;
+    return _segmentedWidth(context) <= maxWidth;
+  }
+
+  /// Ширина селектора-[SegmentedButton] по измеренным подписям (см.
+  /// [_fitsSegmented]); широкая раскладка резервирует её в шапке (#204).
+  double _segmentedWidth(BuildContext context) {
     // Стиль контрола: тема приложения, поверх — M3-умолчания
     // SegmentedButton (labelLarge, паддинг сегмента horizontal 12;
     // иконка выбора отключена — showSelectedIcon: false).
@@ -130,7 +141,7 @@ class CalcScreenState extends State<CalcScreen> {
       )..layout();
       required += tp.width + padding.horizontal;
     }
-    return required <= maxWidth;
+    return required;
   }
 
   Widget _buildSelector(BuildContext context) {
@@ -165,15 +176,25 @@ class CalcScreenState extends State<CalcScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final wide = widget.wide;
+    // Широкая раскладка (#204): селектор — в шапке экрана формы, на его
+    // месте пусто. Expanded со стопкой форм остаётся вторым ребёнком —
+    // смена раскладки не пересоздаёт экраны форм (поля, водящее, фото).
+    final selector = wide ? _buildSelector(context) : null;
+    // Запас на рамки сегментов и округление.
+    final selectorWidth = wide ? _segmentedWidth(context) + 16 : 0.0;
     return Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: _buildSelector(context),
+        if (wide)
+          const SizedBox.shrink()
+        else
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: _buildSelector(context),
+            ),
           ),
-        ),
         Expanded(
           child: IndexedStack(
             index: _index,
@@ -195,6 +216,9 @@ class CalcScreenState extends State<CalcScreen> {
                   dust: widget.dust,
                   sizePhotos: widget.sizePhotos,
                   reportClock: widget.reportClock,
+                  wide: wide,
+                  shapeSelector: selector,
+                  shapeSelectorWidth: selectorWidth,
                 ),
             ],
           ),

@@ -22,6 +22,7 @@ import 'cartridge_diagram.dart';
 import 'fields.dart';
 import 'results_view.dart';
 import 'size_photo_viewer.dart';
+import 'wide_layout.dart';
 
 /// Тип пыли карточки на экране (#164). «Ручной ввод» в карточке без
 /// нормы — метка «тип не выбран» (запасная норма), null; у карточки с
@@ -46,7 +47,8 @@ void publishCardToBus(ParamBus bus, ProductCard c, Object source) {
 }
 
 /// Экран одного режима расчёта: сворачиваемые секции полей + живой
-/// результат (UI ввода 2.0, #28).
+/// результат (UI ввода 2.0, #28). Широкая раскладка (#204, [wide]) —
+/// шапка и три колонки из тех же полей, контроллеров и виджетов.
 class ModeScreen extends StatefulWidget {
   final ModeDef mode;
   final ParamBus bus;
@@ -75,6 +77,18 @@ class ModeScreen extends StatefulWidget {
   /// системные; тесты подставляют фиксированное время.
   final DateTime Function()? reportClock;
 
+  /// Широкая раскладка (#204): шапка одной строкой и три колонки без
+  /// свёрток. false — телефонная раскладка, как была.
+  final bool wide;
+
+  /// Селектор формы для шапки широкой раскладки (#204) — его строит
+  /// CalcScreen; на телефоне селектор над экраном формы, здесь не нужен.
+  final Widget? shapeSelector;
+
+  /// Ширина [shapeSelector], измеренная CalcScreen, — для решения, хватит
+  /// ли шапке места под подписи кнопок (#204).
+  final double shapeSelectorWidth;
+
   const ModeScreen({
     super.key,
     required this.mode,
@@ -87,6 +101,9 @@ class ModeScreen extends StatefulWidget {
     this.dust,
     this.sizePhotos,
     this.reportClock,
+    this.wide = false,
+    this.shapeSelector,
+    this.shapeSelectorWidth = 0,
   });
 
   @override
@@ -180,6 +197,13 @@ class _ModeScreenState extends State<ModeScreen>
     'conditions': false,
   };
 
+  /// Прокрутка колонок широкой раскладки (#204): у каждой своя.
+  final _wideScroll = [
+    ScrollController(),
+    ScrollController(),
+    ScrollController(),
+  ];
+
   @override
   bool get wantKeepAlive => true;
 
@@ -267,6 +291,9 @@ class _ModeScreenState extends State<ModeScreen>
     }
     for (final n in _focusNodes.values) {
       n.dispose();
+    }
+    for (final c in _wideScroll) {
+      c.dispose();
     }
     super.dispose();
   }
@@ -1165,7 +1192,12 @@ class _ModeScreenState extends State<ModeScreen>
 
   Widget _field(FieldDef f) {
     final missing = _missing.contains(f.key);
+    final wide = widget.wide;
     return _InputField(
+      // Широкая раскладка (#204): подпись всегда над полем, промежутки
+      // ставит сетка блока, водящее поле гофрировки — рамкой primary.
+      wide: wide,
+      emphasized: wide && f.key == _drivingKey,
       field: f,
       controller: _controllers[f.key]!,
       focusNode: _focusNodes[f.key]!,
@@ -1440,6 +1472,40 @@ class _ModeScreenState extends State<ModeScreen>
     await store.deleteAll([name]);
   }
 
+  /// Выбор карточки в списке — телефон и шапка широкой раскладки.
+  void _onCardPicked(String? name) {
+    if (name == null) return;
+    final c = widget.cards!.find(name);
+    if (c != null) _applyCard(c);
+  }
+
+  /// Действия с выбранной карточкой: активны только при выборе.
+  List<Widget> _cardActions(ProductCard? selected) => [
+        IconButton(
+          tooltip: 'Переименовать карточку',
+          onPressed: selected == null ? null : _renameSelectedCard,
+          icon: const Icon(Icons.edit_outlined),
+        ),
+        IconButton(
+          tooltip: 'Обновить из текущих данных',
+          onPressed: selected == null ? null : _updateSelectedCardFromFields,
+          icon: const Icon(Icons.sync),
+        ),
+        // Экспорт одной карточки файлом (#106 ч.2).
+        IconButton(
+          tooltip: currentFileDeliveryMode == FileDeliveryMode.save
+              ? 'Сохранить карточку (файл .fcards)'
+              : 'Поделиться карточкой (файл .fcards)',
+          onPressed: selected == null ? null : _exportSelectedCard,
+          icon: const Icon(Icons.ios_share),
+        ),
+        IconButton(
+          tooltip: 'Удалить карточку',
+          onPressed: selected == null ? null : _deleteSelectedCard,
+          icon: const Icon(Icons.delete_outline),
+        ),
+      ];
+
   Widget _cardSection() {
     final cards = _shapeCards;
     final selected = _selectedCard;
@@ -1463,40 +1529,13 @@ class _ModeScreenState extends State<ModeScreen>
             for (final c in cards)
               DropdownMenuItem(value: c.name, child: Text(c.name)),
           ],
-          onChanged: (name) {
-            if (name == null) return;
-            final c = widget.cards!.find(name);
-            if (c != null) _applyCard(c);
-          },
+          onChanged: _onCardPicked,
         ),
         // Управление выбранной карточкой (#59 удаление,
         // #60 переименование/перезапись): активны только при выборе.
-        Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-          IconButton(
-            tooltip: 'Переименовать карточку',
-            onPressed: selected == null ? null : _renameSelectedCard,
-            icon: const Icon(Icons.edit_outlined),
-          ),
-          IconButton(
-            tooltip: 'Обновить из текущих данных',
-            onPressed:
-                selected == null ? null : _updateSelectedCardFromFields,
-            icon: const Icon(Icons.sync),
-          ),
-          // Экспорт одной карточки файлом (#106 ч.2).
-          IconButton(
-            tooltip: currentFileDeliveryMode == FileDeliveryMode.save
-                ? 'Сохранить карточку (файл .fcards)'
-                : 'Поделиться карточкой (файл .fcards)',
-            onPressed: selected == null ? null : _exportSelectedCard,
-            icon: const Icon(Icons.ios_share),
-          ),
-          IconButton(
-            tooltip: 'Удалить карточку',
-            onPressed: selected == null ? null : _deleteSelectedCard,
-            icon: const Icon(Icons.delete_outline),
-          ),
-        ]),
+        Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: _cardActions(selected)),
         // Лента фото изделия (#61 → #80): фото карточки + черновик.
         if (widget.sizePhotos != null &&
             (selected != null ||
@@ -1536,7 +1575,7 @@ class _ModeScreenState extends State<ModeScreen>
       _ => 'β=${_fmt('beta')}',
     };
     final summary = '$drivingSummary, g=${_fmt('gap')}, k_eff=${_fmt('kEff')}';
-    final r = _result;
+    final fact = _pleatFactLine();
     return _section(
       key: 'pleat',
       title: 'Гофрировка',
@@ -1544,27 +1583,33 @@ class _ModeScreenState extends State<ModeScreen>
       children: [
         for (final f in widget.mode.fields)
           if (_pleatKeys.contains(f.key)) _field(f),
-        // Строка факта (#63 → #94): N, фактические β/A и плотность
-        // на опорном диаметре (скобки — опора: цилиндр «на ⌀D_out»,
-        // конус «у нижней крышки, ⌀D_низ») на каждом пересчёте.
-        if (r != null && r.errors.isEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: Text(
-              'N = ${r.pleatCount ?? '—'} гофр · '
-              'факт: β = ${r.betaFact == null ? '—' : _fmtTrio(r.betaFact!)}, '
-              'A = ${r.area == null ? '—' : _fmtTrio(r.area!)} м² · '
-              'плотность = ${r.pleatDensityFact == null ? '—' : _fmtTrio(r.pleatDensityFact!)} '
-              'шт/10 см'
-              '${_densityRefSuffix(r)}',
-              // Цвет из схемы, не из палитры: blueGrey не проходит
-              // WCAG AA (4.26 при пороге 4.5 для мелкого текста).
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-            ),
-          ),
+        if (fact != null) fact,
       ],
+    );
+  }
+
+  /// Строка факта (#63 → #94): N, фактические β/A и плотность
+  /// на опорном диаметре (скобки — опора: цилиндр «на ⌀D_out»,
+  /// конус «у нижней крышки, ⌀D_низ») на каждом пересчёте.
+  /// null — расчёта нет.
+  Widget? _pleatFactLine() {
+    final r = _result;
+    if (r == null || r.errors.isNotEmpty) return null;
+    return Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: Text(
+        'N = ${r.pleatCount ?? '—'} гофр · '
+        'факт: β = ${r.betaFact == null ? '—' : _fmtTrio(r.betaFact!)}, '
+        'A = ${r.area == null ? '—' : _fmtTrio(r.area!)} м² · '
+        'плотность = ${r.pleatDensityFact == null ? '—' : _fmtTrio(r.pleatDensityFact!)} '
+        'шт/10 см'
+        '${_densityRefSuffix(r)}',
+        // Цвет из схемы, не из палитры: blueGrey не проходит
+        // WCAG AA (4.26 при пороге 4.5 для мелкого текста).
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+      ),
     );
   }
 
@@ -1582,88 +1627,8 @@ class _ModeScreenState extends State<ModeScreen>
       title: 'Материал',
       summary: summary,
       children: [
-        DropdownButtonFormField<String>(
-          // Смена ключа сбрасывает состояние поля при смене/удалении материала.
-          key: ValueKey(_selectedMaterial?.name),
-          initialValue: _selectedMaterial?.name,
-          // #56: без isExpanded пункт не ужимается по ширине поля —
-          // длинное имя даёт overflow в закрытом виде (как в
-          // materials_screen.dart и dust_screen.dart).
-          isExpanded: true,
-          // Двухстрочный пункт: высота по содержимому. У
-          // DropdownButtonFormField itemHeight по умолчанию null =
-          // размер по содержимому (в отличие от DropdownButton, где
-          // умолчание kMinInteractiveDimension = 48 pt и двухстрочный
-          // пункт обрезался бы). Явный null — защита от возврата к
-          // фиксированной высоте: при фиксированных 48 pt тест
-          // «пункт не обрезан по высоте» краснеет (RenderFlex overflow).
-          itemHeight: null,
-          decoration: const InputDecoration(labelText: 'Материал'),
-          hint: const Text('Выбрать из справочника'),
-          // Закрытый селектор рисует выбранный пункт тем же виджетом,
-          // что и список, — двухстрочный пункт вылез бы из поля ввода.
-          // Обязан вернуть столько же элементов в том же порядке, что items.
-          selectedItemBuilder: (context) => [
-            for (final item in widget.materials?.items ?? <FilterMaterial>[])
-              Text(item.name, overflow: TextOverflow.ellipsis),
-          ],
-          items: [
-            for (final item in widget.materials?.items ?? <FilterMaterial>[])
-              DropdownMenuItem(
-                value: item.name,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(item.name),
-                    Text(
-                      _materialSubtitle(item),
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color:
-                                Theme.of(context).colorScheme.onSurfaceVariant,
-                          ),
-                    ),
-                  ],
-                ),
-              ),
-          ],
-          onChanged: (name) {
-            if (name == null) return;
-            setState(() {
-              _materialName = name;
-              final sel = _selectedMaterial;
-              _setMaterialSnapshot(sel?.snapshot());
-              if (sel != null) {
-                _materialTApplied = sel.t;
-                _controllers['thickness']?.text = _toText(sel.t);
-              }
-            });
-            widget.bus.update('material', name, this);
-            _recalc();
-          },
-        ),
-        if (m != null)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 6),
-            child: Text(
-              [
-                if (_selectedMaterial?.snapshot() == m &&
-                    _selectedMaterial!.hasGroup)
-                  _selectedMaterial!.group.trim(),
-                'P = ${_toText(m.perm)} л/(м²·с)',
-                if (m.tMax != null) 't до ${_toText(m.tMax!)} °C',
-                if (m.chemResistant != null)
-                  'химстойкость: ${m.chemResistant! ? 'да' : 'нет'}',
-                if (_materialModified) 'толщина изменена вручную',
-              ].join(' · '),
-              style: TextStyle(
-                  fontSize: 12,
-                  color: _materialModified
-                      ? statusWarnColor(context)
-                      : statusSecondaryColor(context)),
-            ),
-          ),
+        _materialDropdown(),
+        if (m != null) _materialInfo(m),
         // Вертикальный отступ (#131): без него селектор и поле толщины
         // стоят вплотную, и плавающая подпись «Толщина материала (t)»
         // налезает на нижнюю рамку селектора. Отступ безусловный — как
@@ -1671,6 +1636,94 @@ class _ModeScreenState extends State<ModeScreen>
         const SizedBox(height: 10),
         _field(thicknessField),
       ],
+    );
+  }
+
+  /// Список материалов (#22): телефонная секция и широкий блок (#204).
+  Widget _materialDropdown({bool dense = false}) {
+    return DropdownButtonFormField<String>(
+      // Смена ключа сбрасывает состояние поля при смене/удалении материала.
+      key: ValueKey(_selectedMaterial?.name),
+      initialValue: _selectedMaterial?.name,
+      // #56: без isExpanded пункт не ужимается по ширине поля —
+      // длинное имя даёт overflow в закрытом виде (как в
+      // materials_screen.dart и dust_screen.dart).
+      isExpanded: true,
+      // Двухстрочный пункт: высота по содержимому. У
+      // DropdownButtonFormField itemHeight по умолчанию null =
+      // размер по содержимому (в отличие от DropdownButton, где
+      // умолчание kMinInteractiveDimension = 48 pt и двухстрочный
+      // пункт обрезался бы). Явный null — защита от возврата к
+      // фиксированной высоте: при фиксированных 48 pt тест
+      // «пункт не обрезан по высоте» краснеет (RenderFlex overflow).
+      itemHeight: null,
+      // Широкая раскладка (#204) — плотное поле, в ряд с толщиной.
+      decoration: _dense(const InputDecoration(labelText: 'Материал'), dense),
+      hint: const Text(kCatalogPickHint),
+      // Закрытый селектор рисует выбранный пункт тем же виджетом,
+      // что и список, — двухстрочный пункт вылез бы из поля ввода.
+      // Обязан вернуть столько же элементов в том же порядке, что items.
+      selectedItemBuilder: (context) => [
+        for (final item in widget.materials?.items ?? <FilterMaterial>[])
+          Text(item.name, overflow: TextOverflow.ellipsis),
+      ],
+      items: [
+        for (final item in widget.materials?.items ?? <FilterMaterial>[])
+          DropdownMenuItem(
+            value: item.name,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(item.name),
+                Text(
+                  _materialSubtitle(item),
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                ),
+              ],
+            ),
+          ),
+      ],
+      onChanged: (name) {
+        if (name == null) return;
+        setState(() {
+          _materialName = name;
+          final sel = _selectedMaterial;
+          _setMaterialSnapshot(sel?.snapshot());
+          if (sel != null) {
+            _materialTApplied = sel.t;
+            _controllers['thickness']?.text = _toText(sel.t);
+          }
+        });
+        widget.bus.update('material', name, this);
+        _recalc();
+      },
+    );
+  }
+
+  /// Строка свойств выбранного материала под списком.
+  Widget _materialInfo(MaterialSnapshot m) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Text(
+        [
+          if (_selectedMaterial?.snapshot() == m && _selectedMaterial!.hasGroup)
+            _selectedMaterial!.group.trim(),
+          'P = ${_toText(m.perm)} л/(м²·с)',
+          if (m.tMax != null) 't до ${_toText(m.tMax!)} °C',
+          if (m.chemResistant != null)
+            'химстойкость: ${m.chemResistant! ? 'да' : 'нет'}',
+          if (_materialModified) 'толщина изменена вручную',
+        ].join(' · '),
+        style: TextStyle(
+            fontSize: 12,
+            color: _materialModified
+                ? statusWarnColor(context)
+                : statusSecondaryColor(context)),
+      ),
     );
   }
 
@@ -1768,85 +1821,131 @@ class _ModeScreenState extends State<ModeScreen>
       title: 'Условия эксплуатации',
       summary: summary,
       children: [
-        DropdownButtonFormField<WorkMode>(
-          initialValue: _workMode,
-          // #182: без isExpanded список берёт ширину самого широкого пункта
-          // и на 320 px переполняется (как материал, #56).
-          isExpanded: true,
-          decoration: const InputDecoration(labelText: 'Режим работы'),
-          // Обязан вернуть столько же элементов в том же порядке, что items.
-          selectedItemBuilder: (context) => [
-            for (final (_, label) in _workModeLabels)
-              Text(label, overflow: TextOverflow.ellipsis),
-          ],
-          items: [
-            for (final (mode, label) in _workModeLabels)
-              DropdownMenuItem(value: mode, child: Text(label)),
-          ],
-          onChanged: (mode) {
-            if (mode == null) return;
-            setState(() => _workMode = mode);
-            widget.bus.update('workMode', mode, this);
-            _recalc();
-          },
-        ),
+        _workModeDropdown(),
         const SizedBox(height: 10),
-        DropdownButtonFormField<String>(
-          // Смена ключа обновляет initialValue при смене/удалении типа пыли.
-          // Значение — из тех же видимых записей, что и пункты: скрытая
-          // запись дала бы значение вне списка и assertion (#171).
-          key: ValueKey(_catalogDust(_dustTypeName)?.name),
-          initialValue: _catalogDust(_dustTypeName)?.name,
-          // #182: без isExpanded длинное заводское имя переполняет поле
-          // на узком экране (как материал, #56).
-          isExpanded: true,
-          decoration: const InputDecoration(labelText: 'Тип пыли'),
-          hint: const Text('Выбрать из справочника'),
-          // Те же видимые записи, что items (#171): столько же элементов
-          // в том же порядке.
-          selectedItemBuilder: (context) => [
-            for (final d in widget.dust?.items ?? <DustType>[])
-              Text(d.name, overflow: TextOverflow.ellipsis),
-          ],
-          items: [
-            for (final d in widget.dust?.items ?? <DustType>[])
-              DropdownMenuItem(value: d.name, child: Text(d.name)),
-          ],
-          // В статическом режиме норма по пыли не применяется — серым.
-          onChanged: !pulse
-              ? null
-              : (name) {
-                  if (name == null) return;
-                  setState(() => _setDustType(name));
-                  widget.bus.update('dustType', name, this);
-                  _recalc();
-                },
-        ),
-        if (!pulse)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Text(
-              'В статическом режиме норма по пыли не применяется',
-              style: TextStyle(
-                  fontSize: 12, color: statusSecondaryColor(context)),
-            ),
-          ),
+        _dustDropdown(),
+        if (!pulse) _staticDustNote(),
         const SizedBox(height: 10),
         _field(flowField),
         _field(kDpAllowedField),
         _field(kGasTemperatureField),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Агрессивная среда'),
-          value: _aggressive,
-          onChanged: (v) {
-            setState(() => _aggressive = v);
-            widget.bus.update('aggressive', v, this);
-            _recalc();
-          },
-        ),
+        _aggressiveSwitch(),
       ],
     );
+  }
+
+  /// Подсказка списков материала и пыли, пока ничего не выбрано.
+  static const kCatalogPickHint = 'Выбрать из справочника';
+
+  /// Оформление списка: в широкой раскладке — [wideDecoration] (#204).
+  static InputDecoration _dense(InputDecoration d, bool dense) =>
+      dense ? wideDecoration(d) : d;
+
+  /// Список «Режим работы» — телефон и широкий блок (#204).
+  Widget _workModeDropdown({bool dense = false}) {
+    return DropdownButtonFormField<WorkMode>(
+      initialValue: _workMode,
+      // #182: без isExpanded список берёт ширину самого широкого пункта
+      // и на 320 px переполняется (как материал, #56).
+      isExpanded: true,
+      decoration:
+          _dense(const InputDecoration(labelText: 'Режим работы'), dense),
+      // Обязан вернуть столько же элементов в том же порядке, что items.
+      selectedItemBuilder: (context) => [
+        for (final (_, label) in _workModeLabels)
+          Text(label, overflow: TextOverflow.ellipsis),
+      ],
+      items: [
+        for (final (mode, label) in _workModeLabels)
+          DropdownMenuItem(value: mode, child: Text(label)),
+      ],
+      onChanged: (mode) {
+        if (mode == null) return;
+        setState(() => _workMode = mode);
+        widget.bus.update('workMode', mode, this);
+        _recalc();
+      },
+    );
+  }
+
+  /// Список «Тип пыли» — телефон и широкий блок (#204).
+  Widget _dustDropdown({bool dense = false}) {
+    final pulse = _workMode == WorkMode.pulse;
+    return DropdownButtonFormField<String>(
+      // Смена ключа обновляет initialValue при смене/удалении типа пыли.
+      // Значение — из тех же видимых записей, что и пункты: скрытая
+      // запись дала бы значение вне списка и assertion (#171).
+      key: ValueKey(_catalogDust(_dustTypeName)?.name),
+      initialValue: _catalogDust(_dustTypeName)?.name,
+      // #182: без isExpanded длинное заводское имя переполняет поле
+      // на узком экране (как материал, #56).
+      isExpanded: true,
+      decoration: _dense(const InputDecoration(labelText: 'Тип пыли'), dense),
+      hint: const Text(kCatalogPickHint),
+      // Те же видимые записи, что items (#171): столько же элементов
+      // в том же порядке.
+      selectedItemBuilder: (context) => [
+        for (final d in widget.dust?.items ?? <DustType>[])
+          Text(d.name, overflow: TextOverflow.ellipsis),
+      ],
+      items: [
+        for (final d in widget.dust?.items ?? <DustType>[])
+          DropdownMenuItem(value: d.name, child: Text(d.name)),
+      ],
+      // В статическом режиме норма по пыли не применяется — серым.
+      onChanged: !pulse
+          ? null
+          : (name) {
+              if (name == null) return;
+              setState(() => _setDustType(name));
+              widget.bus.update('dustType', name, this);
+              _recalc();
+            },
+    );
+  }
+
+  /// Пояснение под списком пыли в статическом режиме.
+  Widget _staticDustNote() {
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Text(
+        'В статическом режиме норма по пыли не применяется',
+        style: TextStyle(fontSize: 12, color: statusSecondaryColor(context)),
+      ),
+    );
+  }
+
+  /// Переключатель «Агрессивная среда».
+  Widget _aggressiveSwitch() {
+    return SwitchListTile(
+      contentPadding: EdgeInsets.zero,
+      title: const Text('Агрессивная среда'),
+      value: _aggressive,
+      onChanged: (v) {
+        setState(() => _aggressive = v);
+        widget.bus.update('aggressive', v, this);
+        _recalc();
+      },
+    );
+  }
+
+  /// Типа пыли нет в справочнике (#164, #171): пояснение под условиями.
+  /// null — предупреждать не о чем.
+  Widget? _dustMissingNotice() {
+    if (widget.dust != null &&
+        _dustTypeName != null &&
+        (_cardDustNorm != null || _dustTypeName != 'Ручной ввод') &&
+        _catalogDust(_dustTypeName) == null) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        child: Text(
+          'Типа пыли «$_dustTypeName» нет в справочнике. '
+          '${_workMode != WorkMode.pulse ? 'В статическом режиме норма по пыли не применяется.' : _cardDustNorm != null ? 'Расчёт по норме карточки ${_cardDustNorm!.vNorm} м/мин.' : 'Используется запасная норма $kDustNormFallback м/мин.'}',
+          style: TextStyle(color: statusWarnColor(context)),
+        ),
+      );
+    }
+    return null;
   }
 
   /// Плашка вместо результатов, когда обязательные поля не заполнены.
@@ -1862,6 +1961,370 @@ class _ModeScreenState extends State<ModeScreen>
           const Expanded(child: Text('Заполните обязательные поля')),
         ]),
       ),
+    );
+  }
+
+  /// Схема картриджа (#30, #194): телефон и широкая раскладка (#204).
+  Widget _diagram({bool allowSideBySide = false}) {
+    return CartridgeDiagram(
+      shape: widget.mode.shape,
+      values: _values,
+      result: _result,
+      focusedKey: _focusedKey,
+      onDimensionTap: _focusField,
+      allowSideBySide: allowSideBySide,
+    );
+  }
+
+  /// Результаты (#25): телефон — [ResultsPart.all], широкая раскладка —
+  /// итог и промежуточные величины в разных колонках (#204).
+  Widget _resultsView(CalcResult result, ResultsPart part) {
+    return ResultsView(
+      result: result,
+      // Switch без default (#87): новая форма — ошибка компиляции.
+      isCone: switch (widget.mode.shape) {
+        FilterShape.cylinder => false,
+        FilterShape.cone => true,
+        FilterShape.oval => false,
+      },
+      isOval: widget.mode.shape == FilterShape.oval,
+      mode: _drivingMode,
+      isStatic: _workMode == WorkMode.static_,
+      dpAllowed: _values['dpAllowed'],
+      part: part,
+    );
+  }
+
+  // --- Широкая раскладка (#204) ---
+  //
+  // Те же поля, контроллеры, состояние и виджеты, что на телефоне; иначе
+  // только расположение: шапка одной строкой и три колонки без свёрток,
+  // каждая колонка прокручивается отдельно.
+
+  /// Наименьшая ширина списка «Карточка» в шапке, при которой рядом
+  /// остаются подписи кнопок; уже — кнопки без подписей (с подсказками).
+  static const _wideCardMinWidth = 280.0;
+
+  /// Наибольшая ширина списка «Карточка» в шапке.
+  static const _wideCardMaxWidth = 420.0;
+
+  Widget _buildWide(BuildContext context) {
+    final result = _result;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _wideHeader(context),
+        const Divider(height: 1),
+        Expanded(
+          child: LayoutBuilder(builder: (context, constraints) {
+            final w =
+                wideColumnWidths(constraints.maxWidth - 2 * kWideColumnGap);
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: kWideColumnGap),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(
+                    width: w.left,
+                    child: _wideColumn(0, _wideInputs(context, w.left)),
+                  ),
+                  const SizedBox(width: kWideColumnGap),
+                  SizedBox(
+                    width: w.middle,
+                    child: _wideColumn(1, [
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: _diagram(allowSideBySide: true),
+                        ),
+                      ),
+                      const SizedBox(height: kWideGap),
+                      if (result != null)
+                        _resultsView(result, ResultsPart.summary)
+                      else
+                        _missingCard(),
+                    ]),
+                  ),
+                  const SizedBox(width: kWideColumnGap),
+                  SizedBox(
+                    width: w.right,
+                    child: _wideColumn(2, [
+                      if (result != null)
+                        _resultsView(result, ResultsPart.details),
+                      if (widget.sizePhotos != null &&
+                          (_allPhotos.isNotEmpty || _addingPhoto)) ...[
+                        if (result != null && result.errors.isEmpty)
+                          const SizedBox(height: kWideGap),
+                        WideBlock(
+                          title: 'Фото изделия',
+                          subtitle: _draftPhotos.isEmpty
+                              ? null
+                              : 'черновик — закрепится при «Сохранить»',
+                          children: [_photoStrip()],
+                        ),
+                      ],
+                    ]),
+                  ),
+                ],
+              ),
+            );
+          }),
+        ),
+      ],
+    );
+  }
+
+  /// Колонка широкой раскладки: своя прокрутка (#204).
+  Widget _wideColumn(int index, List<Widget> children) {
+    return SingleChildScrollView(
+      key: kWideColumnKeys[index],
+      controller: _wideScroll[index],
+      padding: const EdgeInsets.symmetric(vertical: kWideGap),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: children,
+      ),
+    );
+  }
+
+  /// Исходные данные: блоки всегда раскрыты, поля в две колонки, если
+  /// подписи помещаются целиком (иначе блок в одну колонку).
+  List<Widget> _wideInputs(BuildContext context, double width) {
+    final inner = width - 2 * kWidePad;
+    bool fits(Iterable<String> labels, [Iterable<String> hints = const []]) =>
+        labelsFitTwoColumns(context, inner, labels) &&
+        hintsFitTwoColumns(context, inner, hints);
+    final geometry = [
+      for (final f in widget.mode.fields)
+        if (_geometryKeys.contains(f.key)) f,
+    ];
+    final pleat = [
+      for (final f in widget.mode.fields)
+        if (_pleatKeys.contains(f.key)) f,
+    ];
+    final thickness =
+        widget.mode.fields.where((f) => f.key == 'thickness').first;
+    final flow = widget.mode.fields.where((f) => f.key == 'flow').first;
+    final fact = _pleatFactLine();
+    final m = _materialSnapshot;
+    final pulse = _workMode == WorkMode.pulse;
+    final dustMissing = _dustMissingNotice();
+    return [
+      WideBlock(
+        key: const ValueKey('wide-block-geometry'),
+        title: 'Геометрия',
+        subtitle: 'все размеры в мм',
+        children: [
+          WideFieldGrid(
+            twoColumns: fits(geometry.map((f) => f.label)),
+            children: [for (final f in geometry) _field(f)],
+          ),
+        ],
+      ),
+      const SizedBox(height: kWideGap),
+      WideBlock(
+        key: const ValueKey('wide-block-pleat'),
+        title: 'Гофрировка',
+        subtitle: 'водящее поле выделено',
+        children: [
+          WideFieldGrid(
+            twoColumns: fits(pleat.map((f) => f.label)),
+            children: [for (final f in pleat) _field(f)],
+          ),
+          if (fact != null) ...[const SizedBox(height: 6), fact],
+        ],
+      ),
+      if (widget.materials != null || m != null) ...[
+        const SizedBox(height: kWideGap),
+        WideBlock(
+          key: const ValueKey('wide-block-material'),
+          title: 'Материал',
+          children: [
+            WideFieldGrid(
+              twoColumns: fits(['Материал', thickness.label],
+                  const [kCatalogPickHint]),
+              children: [_materialDropdown(dense: true), _field(thickness)],
+            ),
+            if (m != null) _materialInfo(m),
+            _materialNotice(),
+          ],
+        ),
+      ],
+      const SizedBox(height: kWideGap),
+      WideBlock(
+        key: const ValueKey('wide-block-conditions'),
+        title: 'Условия эксплуатации',
+        children: [
+          WideFieldGrid(
+            twoColumns: fits([
+              'Режим работы',
+              'Тип пыли',
+              flow.label,
+              kDpAllowedField.label,
+              kGasTemperatureField.label,
+            ], const [
+              kCatalogPickHint
+            ]),
+            children: [
+              _workModeDropdown(dense: true),
+              _dustDropdown(dense: true),
+              _field(flow),
+              _field(kDpAllowedField),
+              _field(kGasTemperatureField),
+              _aggressiveSwitch(),
+            ],
+          ),
+          if (!pulse) _staticDustNote(),
+          _dustNormNotice(),
+          if (dustMissing != null) dustMissing,
+        ],
+      ),
+    ];
+  }
+
+  /// Шапка «Расчёта» одной строкой: форма, карточка и её действия, справа
+  /// «Новый расчёт», «Сохранить», «Загрузить фото», «Экспорт».
+  Widget _wideHeader(BuildContext context) {
+    final result = _result;
+    final selected = _selectedCard;
+    final exportLabel = currentFileDeliveryMode == FileDeliveryMode.save
+        ? 'Экспорт'
+        : 'Поделиться';
+    // (иконка, подпись, действие, вид: 0 — контурная, 1 — тональная,
+    // 2 — основная) — те же действия, что у кнопок телефона.
+    final actions = <(IconData, String, VoidCallback?, int)>[
+      (Icons.note_add_outlined, 'Новый расчёт', _newCalculation, 0),
+      (Icons.save_outlined, 'Сохранить', _save, 1),
+      if (widget.sizePhotos != null)
+        (
+          Icons.photo_library_outlined,
+          'Загрузить фото',
+          _addingPhoto ? null : _addPhoto,
+          1,
+        ),
+      (Icons.share_outlined, exportLabel, result == null ? null : _share, 2),
+    ];
+    return Padding(
+      padding:
+          const EdgeInsets.symmetric(horizontal: kWideColumnGap, vertical: 8),
+      child: LayoutBuilder(builder: (context, constraints) {
+        final labeled = _wideHeaderFitsLabels(
+            context, constraints.maxWidth, [for (final a in actions) a.$2]);
+        return Row(
+          key: kWideHeaderKey,
+          children: [
+            if (widget.shapeSelector != null) ...[
+              widget.shapeSelector!,
+              const SizedBox(width: 12),
+              const SizedBox(height: 32, child: VerticalDivider(width: 1)),
+              const SizedBox(width: 12),
+            ],
+            if (widget.cards != null) ...[
+              Flexible(
+                flex: 2,
+                child: ConstrainedBox(
+                  constraints:
+                      const BoxConstraints(maxWidth: _wideCardMaxWidth),
+                  child: _wideCardDropdown(selected),
+                ),
+              ),
+              ..._cardActions(selected),
+            ],
+            const Spacer(),
+            for (var i = 0; i < actions.length; i++) ...[
+              if (i > 0) const SizedBox(width: 8),
+              _wideAction(actions[i], labeled),
+            ],
+          ],
+        );
+      }),
+    );
+  }
+
+  /// Хватит ли шапке места под подписи кнопок справа: список «Карточка»
+  /// остаётся не уже [_wideCardMinWidth]. Подписи измеряются
+  /// [TextPainter]-ом стилем кнопок; поля кнопки M3 с иконкой — 16 + 18
+  /// (иконка) + 8 + 24.
+  bool _wideHeaderFitsLabels(
+      BuildContext context, double maxWidth, List<String> labels) {
+    if (widget.cards == null) return true;
+    final style = Theme.of(context).textTheme.labelLarge!;
+    final scaler = MediaQuery.textScalerOf(context);
+    var buttons = 8.0 * (labels.length - 1);
+    for (final l in labels) {
+      final tp = TextPainter(
+        text: TextSpan(text: l, style: style),
+        textDirection: Directionality.of(context),
+        textScaler: scaler,
+      )..layout();
+      buttons += tp.width + 16 + 18 + 8 + 24;
+      tp.dispose();
+    }
+    final selector = widget.shapeSelector == null
+        ? 0.0
+        : widget.shapeSelectorWidth + 12 + 1 + 12;
+    // Четыре кнопки действий карточки — по 48.
+    final free = maxWidth - selector - 4 * 48 - buttons;
+    // Место делят список «Карточка» (2 доли) и распорка (1 доля).
+    return free * 2 / 3 >= _wideCardMinWidth;
+  }
+
+  /// Кнопка шапки: с подписью или — если места мало — только иконка с
+  /// подсказкой (то же действие).
+  Widget _wideAction((IconData, String, VoidCallback?, int) a, bool labeled) {
+    final (icon, label, onPressed, kind) = a;
+    if (labeled) {
+      return switch (kind) {
+        0 => OutlinedButton.icon(
+            onPressed: onPressed, icon: Icon(icon), label: Text(label)),
+        1 => FilledButton.tonalIcon(
+            onPressed: onPressed, icon: Icon(icon), label: Text(label)),
+        _ => FilledButton.icon(
+            onPressed: onPressed, icon: Icon(icon), label: Text(label)),
+      };
+    }
+    return switch (kind) {
+      0 => IconButton.outlined(
+          tooltip: label, onPressed: onPressed, icon: Icon(icon)),
+      1 => IconButton.filledTonal(
+          tooltip: label, onPressed: onPressed, icon: Icon(icon)),
+      _ => IconButton.filled(
+          tooltip: label, onPressed: onPressed, icon: Icon(icon)),
+    };
+  }
+
+  /// Список «Карточка» в шапке: длинное имя — многоточием (#184, #204).
+  Widget _wideCardDropdown(ProductCard? selected) {
+    final cards = _shapeCards;
+    final modified = _selectedCardModified;
+    return DropdownButtonFormField<String>(
+      // Смена ключа обновляет выбранное при открытии, удалении, «Новом
+      // расчёте».
+      key: ValueKey('wide-card-${selected?.name}'),
+      initialValue: selected?.name,
+      isExpanded: true,
+      decoration: const InputDecoration(labelText: 'Карточка', isDense: true),
+      hint: Text(cards.isEmpty ? 'база пуста' : 'не выбрана',
+          maxLines: 1, overflow: TextOverflow.ellipsis),
+      // Обязан вернуть столько же элементов в том же порядке, что items.
+      selectedItemBuilder: (context) => [
+        for (final c in cards)
+          Text(
+            modified && c.name == selected?.name
+                ? '${c.name} (изменена)'
+                : c.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+      ],
+      items: [
+        for (final c in cards)
+          DropdownMenuItem(
+            value: c.name,
+            child: Text(c.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+      ],
+      onChanged: _onCardPicked,
     );
   }
 
@@ -1885,6 +2348,7 @@ class _ModeScreenState extends State<ModeScreen>
   @override
   Widget build(BuildContext context) {
     super.build(context);
+    if (widget.wide) return _buildWide(context);
     final result = _result;
     return Column(children: [
       Expanded(
@@ -1911,46 +2375,17 @@ class _ModeScreenState extends State<ModeScreen>
             _materialNotice(),
             _conditionsSection(),
             _dustNormNotice(),
-            if (widget.dust != null &&
-                _dustTypeName != null &&
-                (_cardDustNorm != null || _dustTypeName != 'Ручной ввод') &&
-                _catalogDust(_dustTypeName) == null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                child: Text(
-                  'Типа пыли «$_dustTypeName» нет в справочнике. '
-                  '${_workMode != WorkMode.pulse ? 'В статическом режиме норма по пыли не применяется.' : _cardDustNorm != null ? 'Расчёт по норме карточки ${_cardDustNorm!.vNorm} м/мин.' : 'Используется запасная норма $kDustNormFallback м/мин.'}',
-                  style: TextStyle(color: statusWarnColor(context)),
-                ),
-              ),
+            if (_dustMissingNotice() case final notice?) notice,
             const SizedBox(height: 12),
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(12),
-                child: CartridgeDiagram(
-                  shape: widget.mode.shape,
-                  values: _values,
-                  result: result,
-                  focusedKey: _focusedKey,
-                  onDimensionTap: _focusField,
-                ),
+                child: _diagram(),
               ),
             ),
             const SizedBox(height: 12),
             if (result != null)
-              ResultsView(
-                result: result,
-                // Switch без default (#87): новая форма — ошибка компиляции.
-                isCone: switch (widget.mode.shape) {
-                  FilterShape.cylinder => false,
-                  FilterShape.cone => true,
-                  FilterShape.oval => false,
-                },
-                isOval: widget.mode.shape == FilterShape.oval,
-                mode: _drivingMode,
-                isStatic: _workMode == WorkMode.static_,
-                dpAllowed: _values['dpAllowed'],
-              )
+              _resultsView(result, ResultsPart.all)
             else
               _missingCard(),
             const SizedBox(height: 12),
@@ -2136,6 +2571,14 @@ class _InputField extends StatefulWidget {
   final int highlightToken;
   final String? errorText;
 
+  /// Широкая раскладка (#204): подпись всегда над полем (не уходит внутрь
+  /// пустого поля и не сокращается многоточием), без нижнего отступа —
+  /// промежутки между рядами ставит сетка блока.
+  final bool wide;
+
+  /// Водящее поле гофрировки в широкой раскладке — рамка primary.
+  final bool emphasized;
+
   const _InputField({
     required this.field,
     required this.controller,
@@ -2144,6 +2587,8 @@ class _InputField extends StatefulWidget {
     required this.formatter,
     this.highlightToken = 0,
     this.errorText,
+    this.wide = false,
+    this.emphasized = false,
   });
 
   @override
@@ -2173,9 +2618,10 @@ class _InputFieldState extends State<_InputField>
 
   @override
   Widget build(BuildContext context) {
-    final highlightColor = Theme.of(context).colorScheme.secondaryContainer;
+    final scheme = Theme.of(context).colorScheme;
+    final highlightColor = scheme.secondaryContainer;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
+      padding: EdgeInsets.only(bottom: widget.wide ? 0 : 10),
       child: AnimatedBuilder(
         animation: _highlight,
         builder: (context, _) {
@@ -2187,11 +2633,15 @@ class _InputFieldState extends State<_InputField>
                 decimal: true, signed: false),
             inputFormatters: [widget.formatter],
             textInputAction: widget.textInputAction,
-            decoration: InputDecoration(
+            decoration: (widget.wide ? wideDecoration : _same)(InputDecoration(
               labelText: widget.field.label,
               suffixText: widget.field.unit == '—' ? null : widget.field.unit,
               errorText: widget.errorText,
               isDense: true,
+              enabledBorder: widget.emphasized
+                  ? OutlineInputBorder(
+                      borderSide: BorderSide(color: scheme.primary, width: 2))
+                  : null,
               // Однократная заливка с затуханием (#63): на концах
               // анимации — null, чтобы не перекрывать штатную заливку
               // темы (filled: true) прозрачным цветом.
@@ -2238,10 +2688,12 @@ class _InputFieldState extends State<_InputField>
                     ),
                   ),
               ]),
-            ),
+            )),
           );
         },
       ),
     );
   }
+
+  static InputDecoration _same(InputDecoration d) => d;
 }
