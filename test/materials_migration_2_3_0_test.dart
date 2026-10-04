@@ -145,4 +145,91 @@ void main() {
       expect(store.find('М706')!.efficiencyMin, factoryEfficiencyMin()['М706']);
     });
   }
+
+  /// Рабочий файл из фикстуры с правкой всего документа.
+  void writeWorkingDoc(void Function(Map<String, dynamic> doc) edit) {
+    final doc = fixture();
+    edit(doc);
+    workingFile().writeAsStringSync(jsonEncode(doc));
+  }
+
+  /// Обновление заводского слоя ещё раз (version + 1) — повторная загрузка.
+  Future<CatalogStore<FilterMaterial>> reloadWithNewerFactory() async {
+    final v = jsonDecode(File(factoryAssetPath).readAsStringSync())
+        as Map<String, dynamic>;
+    v['version'] = (v['version'] as int) + 1;
+    final store = CatalogStore<FilterMaterial>(
+      factoryLoader: () async => jsonEncode(v),
+      workingFileLoader: () async => workingFile(),
+      fromJson: FilterMaterial.fromJson,
+      toJson: (m) => m.toJson(),
+      nameOf: (m) => m.name,
+    );
+    await store.load();
+    return store;
+  }
+
+  List<String> names(List<FilterMaterial> items) =>
+      [for (final m in items) m.name];
+
+  // (в) Пользователь удалил заводской материал в 2.3.0. Так 2.3.0 и
+  // писала файл: remove() заводской записи только добавлял имя
+  // (нормализованное) в hidden, запись оставалась в items
+  // (v2.3.0 catalog_store.dart:348).
+  test(
+      '(в1) файл 2.3.0, М709 удалён пользователем (в items и в hidden): '
+      'после миграции и обновлений не виден, во внутреннем списке — '
+      'ровно та же одна запись', () async {
+    writeWorkingDoc((doc) => doc['hidden'] = [normalizeEntryName('М709')]);
+
+    final first = makeStore();
+    await first.load();
+    for (final store in [first, await reloadWithNewerFactory()]) {
+      expect(names(store.items), isNot(contains('М709')));
+      expect(store.isHidden('М709'), isTrue);
+      expect(names(store.allItems).where((n) => n == 'М709'), hasLength(1),
+          reason: 'запись из файла не размножилась при обновлении');
+      expect(store.allItems, hasLength(18));
+    }
+  });
+
+  test(
+      '(в2) файл 2.3.0, имя М709 в hidden, записи в items нет: не вернулась '
+      'ни в items, ни в allItems и примером не стала', () async {
+    writeWorkingDoc((doc) {
+      doc['hidden'] = [normalizeEntryName('М709')];
+      (doc['items'] as List<dynamic>)
+          .removeWhere((e) => (e as Map<String, dynamic>)['name'] == 'М709');
+    });
+
+    final first = makeStore();
+    await first.load();
+    for (final store in [first, await reloadWithNewerFactory()]) {
+      expect(names(store.items), isNot(contains('М709')));
+      expect(names(store.allItems), isNot(contains('М709')),
+          reason: 'скрытая запись вернулась во внутренний список (#187)');
+      expect(store.isExample('М709'), isFalse);
+      expect(store.isHidden('М709'), isTrue);
+      expect(store.examplesCount, 17);
+    }
+  });
+
+  test(
+      '(г) файл 2.3.0 со своей записью пользователя: осталась как есть, '
+      'не пример', () async {
+    final own = FilterMaterial(
+        name: 'Свой материал', group: 'Свои', density: 250, t: 0.55, perm: 120);
+    writeWorkingDoc((doc) => (doc['items'] as List<dynamic>).add(own.toJson()));
+
+    final store = makeStore();
+    await store.load();
+
+    expect(store.isExample('Свой материал'), isFalse);
+    expect(store.isBuiltin('Свой материал'), isFalse);
+    expect(jsonEncode(store.find('Свой материал')!.toJson()),
+        jsonEncode(own.toJson()));
+    expect(names(store.items), contains('Свой материал'));
+    // Заводские — по-прежнему примеры (как в (а)).
+    expect(store.examplesCount, 18);
+  });
 }
