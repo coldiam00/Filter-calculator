@@ -10,10 +10,12 @@
 // подставляет фиксированное время. Строка даты в отчёте для пользователя
 // прежняя — момент построения по системным часам.
 //
-// Регрессионный тест — «часы переходят через границу минуты между двумя
-// построениями»: системные часы настоящие, тест ждёт смены минуты между
-// двумя сводками через настоящий экран. На main (подстановки часов нет)
-// он красный тем же сообщением, что в CI; после правки — зелёный.
+// Регрессия — «часы переходят через границу минуты между двумя
+// построениями» без ожидания: часы отдают 19:05:59, затем 19:06:00; две
+// сводки через настоящий экран. Строка даты каждой — ровно из переданных
+// часов, весь остальной текст совпадает. На main красный (параметра часов
+// нет), после правки — зелёный. Охранный: без часов отчёт берёт системное
+// время. Разовая проверка с ожиданием настоящей минуты — в описании PR.
 import 'package:filter_calculator/data/param_bus.dart';
 import 'package:filter_calculator/engine/calculator.dart';
 import 'package:filter_calculator/share/report.dart';
@@ -116,6 +118,23 @@ void main() {
               const MethodChannel('dev.fluttercommunity.plus/share'), null);
     });
 
+    Future<void> pumpCalc(WidgetTester tester,
+        {DateTime Function()? reportClock}) async {
+      tester.view.physicalSize = const Size(1000, 5000);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+              body: CalcScreen(
+        modes: kModes,
+        bus: ParamBus(),
+        velocityCeiling: () => 1.2,
+        reportClock: reportClock,
+      ))));
+      await tester.pumpAndSettle();
+    }
+
+    /// «Поделиться» → «Текстовая сводка» на настоящем экране.
     Future<String> textReport(WidgetTester tester) async {
       sharedText = null;
       await tester.tap(find.byIcon(Icons.share_outlined));
@@ -126,42 +145,32 @@ void main() {
       return sharedText!;
     }
 
-    /// Минута системных часов (настоящих, вне fake-зоны теста).
-    int minuteNow() => DateTime.now().minute;
+    testWidgets('часы 19:05:59 → 19:06:00: дата каждой сводки — из часов, '
+        'остальной текст совпадает', (tester) async {
+      final ticks = [
+        DateTime(2026, 10, 4, 19, 5, 59),
+        DateTime(2026, 10, 4, 19, 6, 0),
+      ];
+      var calls = 0;
+      await pumpCalc(tester, reportClock: () => ticks[calls++]);
 
-    testWidgets('сводка через экран: до и после смены минуты — та же',
+      final first = (await textReport(tester)).split('\n');
+      final second = (await textReport(tester)).split('\n');
+      expect(calls, 2, reason: 'по одному чтению часов на сводку');
+      expect(first[2], '04.10.2026 19:05');
+      expect(second[2], '04.10.2026 19:06');
+      expect([...second]..removeAt(2), [...first]..removeAt(2),
+          reason: 'кроме момента построения отчёт не изменился');
+    });
+
+    testWidgets('охранный: часы не переданы — в сводке системное время',
         (tester) async {
-      tester.view.physicalSize = const Size(1000, 5000);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      await tester.pumpWidget(MaterialApp(
-          home: Scaffold(
-              body: CalcScreen(
-        modes: kModes,
-        bus: ParamBus(),
-        velocityCeiling: () => 1.2,
-        reportClock: () => fixed,
-      ))));
-      await tester.pumpAndSettle();
-
-      // Первая сводка целиком внутри одной минуты системных часов.
-      late String first;
-      late int minute;
-      do {
-        minute = minuteNow();
-        first = await textReport(tester);
-      } while (minuteNow() != minute);
-
-      // Ждём смены минуты по настоящим часам (не дольше минуты).
-      await tester.runAsync(() async {
-        while (minuteNow() == minute) {
-          await Future<void>.delayed(const Duration(milliseconds: 100));
-        }
-      });
-      expect(minuteNow(), isNot(minute), reason: 'минута сменилась');
-
-      expect(await textReport(tester), first,
-          reason: 'отчёт не изменился — от смены минуты не зависит');
-    }, timeout: const Timeout(Duration(minutes: 3)));
+      await pumpCalc(tester);
+      final before = DateTime.now();
+      final line = (await textReport(tester)).split('\n')[2];
+      final after = DateTime.now();
+      expect([fmt.format(before), fmt.format(after)], contains(line),
+          reason: 'дата — момент построения по системным часам');
+    });
   });
 }
