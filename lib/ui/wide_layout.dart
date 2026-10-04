@@ -92,6 +92,34 @@ bool labelsFitTwoColumns(
   return true;
 }
 
+/// Подсказки списков блока ([DropdownButtonFormField.hint], например
+/// «Выбрать из справочника») видны целиком в половине блока шириной
+/// [blockWidth] (ревью #205). Подсказка рисуется стилем текста списка
+/// (titleMedium) в поле за вычетом [kWideContentPadding], двух inputGap
+/// по 4 и стрелки списка (24); ещё 2 px — запас. Длинное выбранное
+/// значение сокращается многоточием (#182), подсказка — нет: не
+/// помещается — блок в одну колонку.
+bool hintsFitTwoColumns(
+    BuildContext context, double blockWidth, Iterable<String> hints) {
+  final half = (blockWidth - kWideGap) / 2;
+  final style = Theme.of(context).textTheme.titleMedium!;
+  final available = half - kWideContentPadding.horizontal - 2 * 4.0 - 24 - 2;
+  final scaler = MediaQuery.textScalerOf(context);
+  final direction = Directionality.of(context);
+  for (final hint in hints) {
+    final tp = TextPainter(
+      text: TextSpan(text: hint, style: style),
+      textDirection: direction,
+      textScaler: scaler,
+      maxLines: 1,
+    )..layout();
+    final width = tp.width;
+    tp.dispose();
+    if (width > available) return false;
+  }
+  return true;
+}
+
 /// Раскладка блока полей широкой раскладки: в две колонки (строки по два
 /// поля) или в одну; между рядами — [kWideGap].
 class WideFieldGrid extends StatelessWidget {
@@ -232,9 +260,10 @@ class WideRailAction extends StatelessWidget {
               children: [
                 Icon(icon, color: color),
                 const SizedBox(height: 4),
+                // Не помещается в строку — переносится по центру (ревью
+                // #205: «О программе» обрезалась до «О» на Windows).
                 Text(
                   label,
-                  maxLines: 1,
                   textAlign: TextAlign.center,
                   style: theme.textTheme.labelMedium?.copyWith(color: color),
                 ),

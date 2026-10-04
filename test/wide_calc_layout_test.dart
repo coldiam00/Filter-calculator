@@ -13,11 +13,13 @@
 // шире любого настоящего: геометрия подписей проверяется с запасом.
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:filter_calculator/data/catalog_store.dart';
 import 'package:filter_calculator/data/product_card.dart';
 import 'package:filter_calculator/engine/calculator.dart' show FilterShape;
 import 'package:filter_calculator/main.dart';
+import 'package:filter_calculator/theme.dart';
 import 'package:filter_calculator/ui/calc_screen.dart';
 import 'package:filter_calculator/ui/cartridge_diagram.dart';
 import 'package:filter_calculator/ui/results_view.dart';
@@ -442,6 +444,151 @@ void main() {
           expect(kEff.top, gap.top,
               reason: 'при колонке 540 гофрировка — в две колонки');
         }
+        await finish(tester);
+      });
+    }
+
+    /// Строки абзаца [p] — той же раскладкой (текст, масштаб, ширина).
+    List<ui.LineMetrics> lineMetrics(RenderParagraph p) {
+      final tp = TextPainter(
+        text: p.text,
+        textDirection: p.textDirection,
+        textScaler: p.textScaler,
+        textAlign: p.textAlign,
+        maxLines: p.maxLines,
+        ellipsis: p.overflow == TextOverflow.ellipsis ? '\u2026' : null,
+      )..layout(maxWidth: p.size.width);
+      final lines = tp.computeLineMetrics();
+      tp.dispose();
+      return lines;
+    }
+
+    /// Текст [text] нарисован целиком: не сокращён, все строки абзаца
+    /// видны (переносом, не обрезкой), сам абзац — внутри [box].
+    void expectWhole(WidgetTester tester, Finder text, Rect box, String what,
+        {bool oneLine = false}) {
+      final p = tester.renderObject<RenderParagraph>(text);
+      expect(p.text.style?.fontFamily, 'Roboto', reason: '$what: Roboto');
+      expect(p.didExceedMaxLines, isFalse, reason: '$what: сокращено');
+      final lines = lineMetrics(p);
+      if (oneLine) {
+        expect(lines, hasLength(1), reason: '$what: не одной строкой');
+      }
+      final height = lines.fold<double>(0, (h, l) => h + l.height);
+      expect(height, lessThanOrEqualTo(p.size.height + 0.5),
+          reason: '$what: строки обрезаны по высоте');
+      final r = tester.getRect(text);
+      expect(
+          r.left >= box.left - 0.5 &&
+              r.right <= box.right + 0.5 &&
+              r.top >= box.top - 0.5 &&
+              r.bottom <= box.bottom + 0.5,
+          isTrue,
+          reason: '$what: $r выходит за $box');
+    }
+
+    for (final window in const [Size(1920, 1000), Size(1280, 900)]) {
+      testWidgets('метки панели слева целиком, окно ${window.width.toInt()} '
+          '(ревью #205: «О программе»)', (tester) async {
+        await pumpApp(tester, window);
+        final rail = find.byType(NavigationRail);
+        final box = tester.getRect(rail);
+        for (final label in [
+          'Расчёт',
+          'База',
+          'Материалы',
+          'Пыль',
+          'Настройки',
+          'О программе',
+        ]) {
+          expectWhole(
+              tester,
+              find.descendant(of: rail, matching: find.text(label)),
+              box,
+              label);
+        }
+        await finish(tester);
+      });
+    }
+
+    testWidgets('пункт панели при крупном шрифте переносится, а не '
+        'обрезается', (tester) async {
+      // Шрифт Windows (Segoe UI) шире Roboto: «О программе» не входила в
+      // строку и обрезалась до «О». Крупный масштаб воспроизводит это с
+      // Roboto.
+      await tester.pumpWidget(MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(1.5)),
+          child: Scaffold(
+            body: Align(
+              alignment: Alignment.topLeft,
+              child: SizedBox(
+                width: kWideRailWidth,
+                child: WideRailAction(
+                    icon: Icons.info_outline,
+                    label: 'О программе',
+                    tooltip: 'О калькуляторе',
+                    onPressed: () {}),
+              ),
+            ),
+          ),
+        ),
+      ));
+      final text = find.text('О программе');
+      final p = tester.renderObject<RenderParagraph>(text);
+      expect(lineMetrics(p).length, greaterThan(1),
+          reason: 'проба: при этом масштабе подпись не входит в строку');
+      expectWhole(tester, text,
+          Offset.zero & const Size(kWideRailWidth, 1000), 'О программе');
+    });
+
+    for (final window in const [
+      Size(1280, 1000),
+      Size(1536, 864),
+      Size(1920, 1000),
+    ]) {
+      testWidgets('списки: подсказка целиком, значение одной строкой, окно '
+          '${window.width.toInt()} (ревью #205)', (tester) async {
+        await pumpApp(tester, window);
+        final column = find.byKey(kWideColumnKeys[0]);
+        Rect fieldOf(Finder text) => tester.getRect(find
+            .ancestor(of: text, matching: find.byType(InputDecorator))
+            .first);
+        for (final shape in ['Цилиндр', 'Конус', 'Овал']) {
+          await selectShape(tester, shape);
+          // Ничего не выбрано: подсказки материала и пыли.
+          final hints = find.descendant(
+              of: column, matching: find.text('Выбрать из справочника'));
+          expect(hints, findsNWidgets(2), reason: shape);
+          for (var i = 0; i < 2; i++) {
+            final h = hints.at(i);
+            expectWhole(tester, h, fieldOf(h), '$shape: подсказка $i',
+                oneLine: true);
+          }
+        }
+        // Выбранные значения — одной строкой в пределах поля (длинное —
+        // многоточием, как #182).
+        await mockupConditions(tester);
+        await tester.tap(
+            find.descendant(of: column, matching: find.text('Импульсная продувка')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Статический (без продувки)').last);
+        await tester.pumpAndSettle();
+        for (final value in [
+          'М704',
+          'Порошковая окраска',
+          'Статический (без продувки)',
+        ]) {
+          final t =
+              find.descendant(of: column, matching: find.text(value)).first;
+          final p = tester.renderObject<RenderParagraph>(t);
+          expect(lineMetrics(p), hasLength(1), reason: value);
+          final r = tester.getRect(t), f = fieldOf(t);
+          expect(r.left >= f.left && r.right <= f.right, isTrue,
+              reason: '$value выходит за поле');
+        }
+        expect(tester.takeException(), isNull);
         await finish(tester);
       });
     }
