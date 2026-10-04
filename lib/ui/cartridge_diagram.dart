@@ -185,6 +185,18 @@ String pleatCountCaption(CalcResult? r) {
   return (n == null || n <= 0) ? 'N — нет расчёта' : 'N = $n';
 }
 
+/// Наименьшая ширина холста, при которой сечение и вид сверху встают
+/// рядом в широкой раскладке (#204). Уже — одно под другим, как на
+/// телефоне.
+const kSideBySideMinCanvasWidth = 300.0;
+
+/// Промежуток между сечением и видом сверху, стоящими рядом (#204).
+const kSideBySideGap = 16.0;
+
+/// Встанут ли сечение и вид сверху рядом в ширину [width] (#204).
+bool diagramSideBySide(double width) =>
+    (width - kSideBySideGap) / 2 >= kSideBySideMinCanvasWidth;
+
 /// Схема картриджа: продольное сечение + вид сверху с ходом гофры (#194).
 class CartridgeDiagram extends StatelessWidget {
   final FilterShape shape;
@@ -197,6 +209,11 @@ class CartridgeDiagram extends StatelessWidget {
   /// Тап по размеру → скролл к полю и фокус (для расчётных величин null).
   final void Function(String fieldKey)? onDimensionTap;
 
+  /// Широкая раскладка (#204): сечение и вид сверху рядом, если ширины
+  /// хватает ([diagramSideBySide]), иначе одно под другим. Телефон —
+  /// false: всегда одно под другим.
+  final bool allowSideBySide;
+
   const CartridgeDiagram({
     super.key,
     required this.shape,
@@ -204,18 +221,74 @@ class CartridgeDiagram extends StatelessWidget {
     this.result,
     this.focusedKey,
     this.onDimensionTap,
+    this.allowSideBySide = false,
   });
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final errors =
-        result == null ? const <String>{} : errorDimensionKeys(result!, shape);
-    final captionStyle =
-        Theme.of(context).textTheme.bodySmall?.copyWith(color: scheme.outline);
-    final warning = result?.pleatStatus == PleatStatus.warning;
+    if (!allowSideBySide) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ..._sectionPart(context),
+          const SizedBox(height: 12),
+          ..._topPart(context),
+          ..._footer(context),
+        ],
+      );
+    }
+    return LayoutBuilder(builder: (context, constraints) {
+      if (!diagramSideBySide(constraints.maxWidth)) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            ..._sectionPart(context),
+            const SizedBox(height: 12),
+            ..._topPart(context),
+            ..._footer(context),
+          ],
+        );
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: _sectionPart(context),
+                ),
+              ),
+              const SizedBox(width: kSideBySideGap),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: _topPart(context),
+                ),
+              ),
+            ],
+          ),
+          ..._footer(context),
+        ],
+      );
+    });
+  }
 
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+  TextStyle? _captionStyle(BuildContext context) => Theme.of(context)
+      .textTheme
+      .bodySmall
+      ?.copyWith(color: Theme.of(context).colorScheme.outline);
+
+  Set<String> get _errors =>
+      result == null ? const <String>{} : errorDimensionKeys(result!, shape);
+
+  /// Продольное сечение с подписью.
+  List<Widget> _sectionPart(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final errors = _errors;
+    return [
       _DiagramCanvas(
         canvasKey: kSectionCanvasKey,
         painterFor: (_) => _SectionPainter(
@@ -228,8 +301,16 @@ class CartridgeDiagram extends StatelessWidget {
         onTap: onDimensionTap,
       ),
       Text('Сечение картриджа — схематично, не в масштабе',
-          style: captionStyle),
-      const SizedBox(height: 12),
+          style: _captionStyle(context)),
+    ];
+  }
+
+  /// Вид сверху с подписью и увеличенным сектором.
+  List<Widget> _topPart(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final errors = _errors;
+    final captionStyle = _captionStyle(context);
+    return [
       _DiagramCanvas(
         canvasKey: kTopCanvasKey,
         painterFor: (_) => _TopPainter(
@@ -275,6 +356,14 @@ class CartridgeDiagram extends StatelessWidget {
           ],
         );
       }),
+    ];
+  }
+
+  /// Пояснение смыкания и «мм» — под схемой целиком.
+  List<Widget> _footer(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final warning = result?.pleatStatus == PleatStatus.warning;
+    return [
       // Контроль смыкания складок у сердцевины (W_in < 2t + g) — красный
       // W_in на виде сверху и пояснение своей строкой.
       if (warning)
@@ -285,8 +374,8 @@ class CartridgeDiagram extends StatelessWidget {
                 ?.copyWith(color: scheme.error)),
       const SizedBox(height: 4),
       // «мм» — один раз под схемой (#177).
-      Text('Размеры — в мм', style: captionStyle),
-    ]);
+      Text('Размеры — в мм', style: _captionStyle(context)),
+    ];
   }
 }
 

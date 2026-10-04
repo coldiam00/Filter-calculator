@@ -73,6 +73,13 @@ ChipSeverity pleatSeverity(PleatStatus s) =>
 ChipSeverity applicabilitySeverity(CalcResult r) =>
     chipSeverity([r.temperatureStatus, r.chemStatus, r.hMaxStatus]);
 
+/// Какую часть результатов рисует [ResultsView] (#204). Телефон — [all]:
+/// всё одной карточкой, промежуточные величины сворачиваются. Широкая
+/// раскладка делит ту же карточку на две колонки: [summary] (герой-блок,
+/// скорость, сопротивление, чипы, предупреждения) и [details]
+/// (промежуточные величины, все группы всегда раскрыты, без свёртки).
+enum ResultsPart { all, summary, details }
+
 class _Row {
   final String label;
   final String value;
@@ -104,6 +111,9 @@ class ResultsView extends StatefulWidget {
   /// Допустимое ΔP₀ из ввода — для строки «допустимо X Па».
   final double? dpAllowed;
 
+  /// Часть результатов (#204); по умолчанию — всё, как на телефоне.
+  final ResultsPart part;
+
   const ResultsView({
     super.key,
     required this.result,
@@ -112,6 +122,7 @@ class ResultsView extends StatefulWidget {
     required this.mode,
     this.isStatic = false,
     this.dpAllowed,
+    this.part = ResultsPart.all,
   });
 
   @override
@@ -167,6 +178,12 @@ class _ResultsViewState extends State<ResultsView> {
   @override
   Widget build(BuildContext context) {
     final r = widget.result;
+
+    // Промежуточные величины отдельной карточкой (#204): при ошибке ввода
+    // их нет — ошибку показывает карточка [ResultsPart.summary].
+    if (widget.part == ResultsPart.details) {
+      return r.errors.isNotEmpty ? const SizedBox.shrink() : _detailsCard(r);
+    }
 
     if (r.errors.isNotEmpty) {
       return Card(
@@ -254,7 +271,7 @@ class _ResultsViewState extends State<ResultsView> {
                   ],
                 ),
               ),
-            _details(r),
+            if (widget.part == ResultsPart.all) _details(r),
           ],
         ),
       ),
@@ -451,6 +468,40 @@ class _ResultsViewState extends State<ResultsView> {
   // --- Детализация (#25): свёрнута, состояние переживает перезапуск ---
 
   Widget _details(CalcResult r) {
+    return ExpansionTile(
+      // Пересоздание State после чтения prefs — см. _detailsLoaded (#66).
+      key: ValueKey(_detailsLoaded),
+      title: const Text('Промежуточные величины'),
+      initiallyExpanded: _detailsExpanded,
+      onExpansionChanged: _onDetailsChanged,
+      children: _detailRows(r),
+    );
+  }
+
+  /// Промежуточные величины широкой раскладки (#204): те же группы и
+  /// строки, что в [_details], всегда раскрыты — свёртки нет.
+  Widget _detailsCard(CalcResult r) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+              child: Text('Промежуточные величины',
+                  style: Theme.of(context).textTheme.titleMedium),
+            ),
+            ..._detailRows(r, dense: true),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Строки детализации по группам (#57) — один источник для свёрнутой
+  /// (телефон) и раскрытой (широкая раскладка, [dense]) детализации.
+  List<Widget> _detailRows(CalcResult r, {bool dense = false}) {
     final (pleatColor, pleatText) = switch (r.pleatStatus) {
       PleatStatus.ok => (_okColor, 'ОК'),
       PleatStatus.warning => (_errColor, 'Складки сомкнуты у сердцевины'),
@@ -521,19 +572,12 @@ class _ResultsViewState extends State<ResultsView> {
         ],
       ),
     ];
-    return ExpansionTile(
-      // Пересоздание State после чтения prefs — см. _detailsLoaded (#66).
-      key: ValueKey(_detailsLoaded),
-      title: const Text('Промежуточные величины'),
-      initiallyExpanded: _detailsExpanded,
-      onExpansionChanged: _onDetailsChanged,
-      children: [
-        for (final (title, rows) in groups) ...[
-          _GroupHeader(title),
-          for (final row in rows) _ResultRow(row: row),
-        ],
+    return [
+      for (final (title, rows) in groups) ...[
+        _GroupHeader(title, dense: dense),
+        for (final row in rows) _ResultRow(row: row, dense: dense),
       ],
-    );
+    ];
   }
 }
 
@@ -542,13 +586,16 @@ class _ResultsViewState extends State<ResultsView> {
 class _GroupHeader extends StatelessWidget {
   final String title;
 
-  const _GroupHeader(this.title);
+  /// Плотнее по вертикали — широкая раскладка (#204).
+  final bool dense;
+
+  const _GroupHeader(this.title, {this.dense = false});
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 2),
+      padding: EdgeInsets.fromLTRB(16, dense ? 8 : 12, 16, 2),
       child: Text(
         title,
         style: theme.textTheme.labelLarge
@@ -666,13 +713,16 @@ class _StatusChip extends StatelessWidget {
 class _ResultRow extends StatelessWidget {
   final _Row row;
 
-  const _ResultRow({required this.row});
+  /// Плотнее по вертикали — широкая раскладка (#204).
+  final bool dense;
+
+  const _ResultRow({required this.row, this.dense = false});
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      padding: EdgeInsets.symmetric(horizontal: 16, vertical: dense ? 3 : 6),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Row(crossAxisAlignment: CrossAxisAlignment.baseline,
             textBaseline: TextBaseline.alphabetic, children: [
