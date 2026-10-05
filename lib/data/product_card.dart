@@ -204,6 +204,10 @@ class ProductCard {
     double? constructionC,
     List<String>? photos,
     String? comment,
+    // #212: null в [comment] — «оставить прежний»; стереть комментарий
+    // можно только явно этим флагом. Умолчание false — поведение прочих
+    // вызовов copyWith не меняется.
+    bool clearComment = false,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) =>
@@ -222,7 +226,7 @@ class ProductCard {
         aggressive: aggressive ?? this.aggressive,
         constructionC: constructionC ?? this.constructionC,
         photos: photos ?? this.photos,
-        comment: comment ?? this.comment,
+        comment: clearComment ? null : (comment ?? this.comment),
         // Идентичность (#106) при копировании не меняется: переименование
         // и перезапись — та же карточка.
         id: id,
