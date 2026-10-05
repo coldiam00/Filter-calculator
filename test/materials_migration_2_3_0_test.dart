@@ -11,12 +11,17 @@
 // (а) нетронутый файл 2.3.0 → все 18 заводских записей — примеры
 //     (17 + «Ручной ввод»), обновление подтягивает efficiencyMin;
 // (б) в таком файле запись изменена пользователем → примером не стала,
-//     efficiencyMin не получила, правка сохранена.
+//     efficiencyMin не получила, правка сохранена;
+// (в) запись удалена пользователем (имя в hidden): нетронутая — как после
+//     удаления примера в 2.6.0 (не в списке, не в экспорте, не пример),
+//     изменённая — правка сохранена, скрыта;
+// (г) своя запись пользователя — как есть, не пример.
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:filter_calculator/data/catalog_store.dart';
 import 'package:filter_calculator/data/material.dart';
+import 'package:filter_calculator/data/material_excel.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -175,21 +180,97 @@ void main() {
   // (в) Пользователь удалил заводской материал в 2.3.0. Так 2.3.0 и
   // писала файл: remove() заводской записи только добавлял имя
   // (нормализованное) в hidden, запись оставалась в items
-  // (v2.3.0 catalog_store.dart:348).
+  // (v2.3.0 catalog_store.dart:348). Миграция повторяет remove() текущей
+  // версии: нетронутая запись уходит из списка (надгробие остаётся),
+  // изменённая остаётся скрытой с правкой.
+
+  /// Имена записей, которые уходят наружу: JSON «поделиться» и Excel.
+  /// Excel — фильтр с места вызова (materials_screen.dart, _exportExcel:
+  /// allItems без примеров), файл собирается и читается обратно.
+  ({List<String> full, List<String> share, List<String> excel}) exported(
+      CatalogStore<FilterMaterial> store) {
+    final full = [
+      for (final e in (jsonDecode(store.exportJson())
+          as Map<String, dynamic>)['items'] as List<dynamic>)
+        (e as Map<String, dynamic>)['name'] as String,
+    ];
+    final share = [
+      for (final e in (jsonDecode(store.exportJsonForShare())
+          as Map<String, dynamic>)['items'] as List<dynamic>)
+        (e as Map<String, dynamic>)['name'] as String,
+    ];
+    final own = store.allItems.where((m) => !store.isExample(m.name)).toList();
+    final preview = parseMaterialsExcel(exportMaterialsExcel(own), store);
+    expect(preview.errors, isEmpty);
+    return (full: full, share: share, excel: names(preview.items));
+  }
+
   test(
-      '(в1) файл 2.3.0, М709 удалён пользователем (в items и в hidden): '
-      'после миграции и обновлений не виден, во внутреннем списке — '
-      'ровно та же одна запись', () async {
+      '(в1) файл 2.3.0, нетронутая М709 удалена пользователем (в items и в '
+      'hidden): после миграции и обновления её нет ни в списке, ни в '
+      'экспорте, не пример; resetToFactory возвращает её примером', () async {
     writeWorkingDoc((doc) => doc['hidden'] = [normalizeEntryName('М709')]);
 
     final first = makeStore();
     await first.load();
-    for (final store in [first, await reloadWithNewerFactory()]) {
+    final second = await reloadWithNewerFactory();
+    for (final store in [first, second]) {
       expect(names(store.items), isNot(contains('М709')));
+      expect(names(store.allItems), isNot(contains('М709')),
+          reason: 'нетронутая удалённая запись осталась во внутреннем '
+              'списке — в 2.6.0 удалённый пример из него убирается');
+      expect(store.allItems, hasLength(17));
       expect(store.isHidden('М709'), isTrue);
+      expect(store.isExample('М709'), isFalse);
+      expect(store.examplesCount, 17);
+      final out = exported(store);
+      expect(out.full, isNot(contains('М709')),
+          reason: 'удалённая запись осталась в полном экспорте');
+      expect(out.share, isNot(contains('М709')),
+          reason: 'удалённая запись ушла в «Поделиться»');
+      expect(out.excel, isNot(contains('М709')),
+          reason: 'удалённая запись ушла в Excel');
+    }
+    // Надгробие записано в файл.
+    final saved =
+        jsonDecode(workingFile().readAsStringSync()) as Map<String, dynamic>;
+    expect(saved['hidden'], contains(normalizeEntryName('М709')));
+
+    // Явный возврат заводского образца: видна, пример, значение из ассета.
+    await second.resetToFactory('М709');
+    expect(names(second.items), contains('М709'));
+    expect(second.isHidden('М709'), isFalse);
+    expect(second.isExample('М709'), isTrue);
+    expect(second.find('М709')!.efficiencyMin, isNotNull);
+    expect(second.find('М709')!.efficiencyMin, factoryEfficiencyMin()['М709']);
+  });
+
+  test(
+      '(в3) файл 2.3.0, М709 изменена, потом удалена: правка сохранена, '
+      'скрыта, не пример, в экспорт попадает', () async {
+    writeWorkingDoc((doc) {
+      doc['hidden'] = [normalizeEntryName('М709')];
+      (doc['items'] as List<dynamic>)
+          .cast<Map<String, dynamic>>()
+          .firstWhere((e) => e['name'] == 'М709')['perm'] = 216;
+    });
+
+    final first = makeStore();
+    await first.load();
+    final second = await reloadWithNewerFactory();
+    for (final store in [first, second]) {
+      expect(names(store.items), isNot(contains('М709')));
       expect(names(store.allItems).where((n) => n == 'М709'), hasLength(1),
-          reason: 'запись из файла не размножилась при обновлении');
-      expect(store.allItems, hasLength(18));
+          reason: 'изменённая скрытая запись должна остаться');
+      expect(store.find('М709')!.perm, 216, reason: 'правка потеряна');
+      expect(store.find('М709')!.efficiencyMin, isNull);
+      expect(store.isHidden('М709'), isTrue);
+      expect(store.isExample('М709'), isFalse);
+      expect(store.examplesCount, 17);
+      final out = exported(store);
+      expect(out.full, contains('М709'));
+      expect(out.share, contains('М709'));
+      expect(out.excel, contains('М709'));
     }
   });
 

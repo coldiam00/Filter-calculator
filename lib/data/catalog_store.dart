@@ -342,11 +342,27 @@ class CatalogStore<T> extends ChangeNotifier {
         // заводским эталоном (#185: без необязательных полей, которых
         // в записи нет, — см. [_matchesCanonWithoutAbsent]). Ноль меток =
         // примеров здесь нет.
+        // Скрытая заводская запись (#185). 2.3.0 при удалении заводской
+        // записи оставляла её в items и добавляла имя в hidden. Миграция
+        // повторяет то, что текущая версия делает при удалении (remove()):
+        // - совпала с эталоном (нетронутый пример) — запись убирается из
+        //   _items, надгробие остаётся, примером не помечается. В экспорт
+        //   не попадает; данные не теряются — resetToFactory вернёт её;
+        // - не совпала (изменена, потом удалена) — не трогаем: скрыта,
+        //   не пример, правка сохранена.
+        // _hidden к этому месту уже прочитан, ключи в нём нормализованы,
+        // как и entry.key.
         _examples.clear();
         for (final entry in _factoryCanonical.entries) {
           final name = entry.key;
           final item = find(name);
-          if (item != null && _matchesCanonWithoutAbsent(item, entry.value)) {
+          if (item == null ||
+              !_matchesCanonWithoutAbsent(item, entry.value)) {
+            continue;
+          }
+          if (_hidden.contains(name)) {
+            _items.removeWhere((m) => normalizeEntryName(_nameOf(m)) == name);
+          } else {
             _examples.add(name);
           }
         }
