@@ -259,11 +259,11 @@ void main() {
     final photoName = store.find('ФВ-450')!.photos.single;
     await pumpScreen(tester, cardName: 'ФВ-450');
     await expandCardSection(tester);
-    await tester.tap(find.byTooltip('Переименовать карточку'));
+    await tester.tap(find.byTooltip('Изменить название и комментарий'));
     await tester.pumpAndSettle();
     await tester.enterText(
         find.widgetWithText(TextField, 'ФВ-450'), 'ФВ-450М');
-    await tester.tap(find.text('Переименовать'));
+    await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.widgetWithText(FilledButton, 'Сохранить')));
     await tester.pumpAndSettle();
 
     expect(store.find('ФВ-450'), isNull);

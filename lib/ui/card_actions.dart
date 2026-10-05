@@ -1,6 +1,7 @@
 /// Действия с карточкой «Базы», общие для экрана расчёта и широкой
-/// «Базы» (#204): экспорт одной карточки файлом и переименование. Те же
-/// диалоги и сообщения, что были на экране расчёта (#60, #106, #193).
+/// «Базы» (#204): экспорт одной карточки файлом и правка названия и
+/// комментария (#212). Те же диалоги и сообщения, что были на экране
+/// расчёта (#60, #106, #193).
 library;
 
 import 'package:flutter/foundation.dart';
@@ -48,105 +49,131 @@ Future<void> exportCardFile(
   }
 }
 
-/// Переименовать карточку (#60 → #80): диалог с текущим именем. Фото и
-/// комментарий не трогаются (#78, copyWith); пустое имя и дубль
-/// блокируются. [onRenamed] — после записи, до сообщения (экран обновляет
-/// свой выбор); не вызывается, если [context] уже не смонтирован (#104).
-Future<void> renameCard(BuildContext context,
-    CatalogStore<ProductCard> store, ProductCard c,
-    {void Function(ProductCard renamed)? onRenamed}) async {
-  final name = await showDialog<String>(
+/// Изменить карточку (#60 → #80 → #212): название и комментарий в одном
+/// диалоге. Значения, снимки, фото, id и createdAt не трогаются (copyWith).
+/// Пустое имя и дубль блокируются. Комментарий: пробелы по краям
+/// обрезаются, пустой — отсутствует (null), как при сохранении. Если
+/// ничего не изменилось — файл не пишется и updatedAt не сдвигается
+/// (иначе импорт ложно посчитает карточку более новой, #193/#201).
+/// [onEdited] — после записи, до сообщения (экран обновляет свой выбор);
+/// не вызывается, если [context] уже не смонтирован (#104).
+Future<void> editCard(
+    BuildContext context, CatalogStore<ProductCard> store, ProductCard c,
+    {void Function(ProductCard edited)? onEdited}) async {
+  final result = await showDialog<({String name, String comment})>(
     context: context,
-    builder: (ctx) => CardNameDialog(
-      title: 'Переименовать карточку',
-      initialValue: c.name,
-      confirmLabel: 'Переименовать',
-      helperText: 'Данные карточки не изменятся — только название',
-    ),
+    builder: (ctx) =>
+        CardEditDialog(initialName: c.name, initialComment: c.comment),
   );
-  if (name == null) return; // отмена
-  // #193: переименование — изменение карточки.
-  final renamed = c.copyWith(name: name.trim(), updatedAt: DateTime.now());
-  if (normalizeEntryName(renamed.name).isEmpty) {
+  if (result == null) return; // отмена
+  final name = result.name.trim();
+  final comment = _normalizeComment(result.comment);
+  if (normalizeEntryName(name).isEmpty) {
     if (context.mounted) _showError(context, 'Пустое название');
     return;
   }
-  if (store.nameExists(normalizeEntryName(renamed.name), except: c.name)) {
+  if (store.nameExists(normalizeEntryName(name), except: c.name)) {
     if (context.mounted) {
       _showError(context, 'Карточка с таким именем уже есть');
     }
     return; // конфликт имён — блокируем
   }
+  if (name == c.name && comment == _normalizeComment(c.comment)) {
+    return; // ничего не изменилось: без записи и без новой даты
+  }
+  // #193: правка карточки — изменение карточки.
+  final edited = c.copyWith(
+      name: name,
+      comment: comment,
+      clearComment: comment == null,
+      updatedAt: DateTime.now());
   // #108: отказ записи — понятное сообщение, не молчание.
   try {
-    await store.update(c.name, renamed);
+    await store.update(c.name, edited);
   } catch (e) {
     if (context.mounted) {
-      _showError(context, 'Не удалось переименовать карточку: $e');
+      _showError(context, 'Не удалось сохранить карточку: $e');
     }
     return;
   }
   if (!context.mounted) return; // #104: пересоздание экрана во время записи
-  onRenamed?.call(renamed);
+  onEdited?.call(edited);
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(
-        content: Text('Карточка переименована в «${renamed.name}»'),
+        content: Text('Карточка «${edited.name}» сохранена'),
         duration: const Duration(seconds: 2)),
   );
 }
 
-/// Диалог ввода имени карточки (#27 → #80).
-class CardNameDialog extends StatefulWidget {
-  const CardNameDialog({
-    super.key,
-    this.title = 'Сохранить размеры как типоразмер',
-    this.initialValue,
-    this.confirmLabel = 'Сохранить',
-    this.helperText =
-        'Сохранятся высота, крышки и диаметры текущего расчёта',
-  });
-
-  final String title;
-  final String? initialValue;
-  final String confirmLabel;
-  final String helperText;
-
-  @override
-  State<CardNameDialog> createState() => _CardNameDialogState();
+/// Комментарий карточки: пробелы по краям обрезаны, пустой — null.
+String? _normalizeComment(String? v) {
+  final t = v?.trim();
+  return (t == null || t.isEmpty) ? null : t;
 }
 
-class _CardNameDialogState extends State<CardNameDialog> {
-  late final TextEditingController _controller =
-      TextEditingController(text: widget.initialValue);
+/// Диалог «Изменить карточку» (#212): название и комментарий, оформлены
+/// как в диалоге сохранения карточки. Возвращает введённое как есть
+/// (обрезка и проверки — в [editCard]).
+class CardEditDialog extends StatefulWidget {
+  const CardEditDialog(
+      {super.key, required this.initialName, this.initialComment});
+
+  final String initialName;
+  final String? initialComment;
+
+  @override
+  State<CardEditDialog> createState() => _CardEditDialogState();
+}
+
+class _CardEditDialogState extends State<CardEditDialog> {
+  late final TextEditingController _nameController =
+      TextEditingController(text: widget.initialName);
+  late final TextEditingController _commentController =
+      TextEditingController(text: widget.initialComment);
 
   @override
   void dispose() {
-    _controller.dispose();
+    _nameController.dispose();
+    _commentController.dispose();
     super.dispose();
   }
+
+  void _submit() => Navigator.pop(
+      context, (name: _nameController.text, comment: _commentController.text));
 
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: Text(widget.title),
-      content: TextField(
-        controller: _controller,
-        autofocus: true,
-        decoration: InputDecoration(
-          labelText: 'Название',
-          hintText: 'Например: ФВ-450',
-          helperText: widget.helperText,
+      title: const Text('Изменить карточку'),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        TextField(
+          controller: _nameController,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Название',
+            hintText: 'Например: ФВ-450 / завод «Север»',
+            helperText: 'Размеры, условия и фото карточки не изменятся',
+          ),
+          onSubmitted: (_) => _submit(),
         ),
-        onSubmitted: (v) => Navigator.pop(context, v),
-      ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _commentController,
+          decoration: const InputDecoration(
+            labelText: 'Комментарий (необязательно)',
+            hintText: 'Объект, завод установки',
+          ),
+          onSubmitted: (_) => _submit(),
+        ),
+      ]),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: const Text('Отмена'),
         ),
         FilledButton(
-          onPressed: () => Navigator.pop(context, _controller.text),
-          child: Text(widget.confirmLabel),
+          onPressed: _submit,
+          child: const Text('Сохранить'),
         ),
       ],
     );

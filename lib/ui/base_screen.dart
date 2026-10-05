@@ -1162,9 +1162,9 @@ class BaseScreenState extends State<BaseScreen> {
               label: const Text('Экспорт карточки'),
             ),
             OutlinedButton.icon(
-              onPressed: () => renameCard(context, widget.cards, c),
+              onPressed: () => editCard(context, widget.cards, c),
               icon: const Icon(Icons.edit_outlined),
-              label: const Text('Переименовать'),
+              label: const Text('Изменить'),
             ),
             OutlinedButton.icon(
               style: OutlinedButton.styleFrom(

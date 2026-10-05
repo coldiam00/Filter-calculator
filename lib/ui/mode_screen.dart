@@ -939,21 +939,21 @@ class _ModeScreenState extends State<ModeScreen>
     await exportCardFile(context, c, photos);
   }
 
-  /// Переименовать выбранную карточку (#60 → #80): диалог с текущим
-  /// именем; выбор сохраняется за переименованной записью. Фото и
-  /// комментарий не трогаются (#78, copyWith). Общее действие с «Базой»
-  /// (#204), см. [renameCard].
-  Future<void> _renameSelectedCard() async {
+  /// Изменить выбранную карточку (#60 → #80 → #212): название и
+  /// комментарий; выбор сохраняется за изменённой записью. Значения, фото
+  /// и снимки не трогаются. Общее действие с «Базой» (#204), см.
+  /// [editCard].
+  Future<void> _editSelectedCard() async {
     final store = widget.cards;
     final c = _selectedCard;
     if (store == null || c == null) return;
-    await renameCard(context, store, c,
-        // #104: пересоздание экрана во время записи — renameCard не
-        // вызывает onRenamed, если контекст уже не смонтирован.
-        onRenamed: (renamed) =>
+    await editCard(context, store, c,
+        // #104: пересоздание экрана во время записи — editCard не
+        // вызывает onEdited, если контекст уже не смонтирован.
+        onEdited: (edited) =>
             setState(() {
-              _selectedCardName = renamed.name;
-              _selectedCardId = renamed.id;
+              _selectedCardName = edited.name;
+              _selectedCardId = edited.id;
             }));
   }
 
@@ -1462,8 +1462,8 @@ class _ModeScreenState extends State<ModeScreen>
   /// Действия с выбранной карточкой: активны только при выборе.
   List<Widget> _cardActions(ProductCard? selected) => [
         IconButton(
-          tooltip: 'Переименовать карточку',
-          onPressed: selected == null ? null : _renameSelectedCard,
+          tooltip: 'Изменить название и комментарий',
+          onPressed: selected == null ? null : _editSelectedCard,
           icon: const Icon(Icons.edit_outlined),
         ),
         IconButton(

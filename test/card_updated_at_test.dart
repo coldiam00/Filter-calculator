@@ -153,11 +153,11 @@ void main() {
           testCard('ФВ-450', createdAt: created, updatedAt: older));
       await pumpMode(tester, cardName: 'ФВ-450');
       await expandCard(tester);
-      await tester.tap(find.byTooltip('Переименовать карточку'));
+      await tester.tap(find.byTooltip('Изменить название и комментарий'));
       await tester.pumpAndSettle();
       await tester.enterText(
           find.widgetWithText(TextField, 'ФВ-450'), 'ФВ-450М');
-      await tester.tap(find.text('Переименовать'));
+      await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.widgetWithText(FilledButton, 'Сохранить')));
       await tester.pumpAndSettle();
       final c = store.find('ФВ-450М')!;
       expect(c.updatedAt.isAfter(older), isTrue);

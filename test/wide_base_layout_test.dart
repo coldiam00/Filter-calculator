@@ -347,14 +347,14 @@ void main() {
       await tester.tap(row('b'));
       await tester.pump(kDoubleTapTimeout);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Переименовать'));
+      await tester.tap(find.text('Изменить'));
       await tester.pumpAndSettle();
-      expect(find.text('Переименовать карточку'), findsOneWidget);
+      expect(find.text('Изменить карточку'), findsOneWidget);
       await tester.enterText(
           find.descendant(
-              of: find.byType(AlertDialog), matching: find.byType(TextField)),
+              of: find.byType(AlertDialog), matching: find.byType(TextField)).first,
           'Бета-2');
-      await tester.tap(find.widgetWithText(FilledButton, 'Переименовать'));
+      await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.widgetWithText(FilledButton, 'Сохранить')));
       // Слушатели оповещаются после записи файла — ждём её конца.
       await pumpUntil(
           tester, () => store.find('Бета-2') != null && !store.isSaving);
@@ -608,13 +608,13 @@ void main() {
 
       await openBase(tester);
       await select(tester, 'b');
-      await tester.tap(find.text('Переименовать'));
+      await tester.tap(find.text('Изменить'));
       await tester.pumpAndSettle();
       await tester.enterText(
           find.descendant(
-              of: find.byType(AlertDialog), matching: find.byType(TextField)),
+              of: find.byType(AlertDialog), matching: find.byType(TextField)).first,
           'Бета-2');
-      await tester.tap(find.widgetWithText(FilledButton, 'Переименовать'));
+      await tester.tap(find.descendant(of: find.byType(AlertDialog), matching: find.widgetWithText(FilledButton, 'Сохранить')));
       await pumpUntil(
           tester, () => cards.find('Бета-2') != null && !cards.isSaving);
       await pumpReal(tester, 2);
