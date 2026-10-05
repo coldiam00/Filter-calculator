@@ -6,6 +6,8 @@
 // (ключ examples есть) имя из examples ∩ hidden теперь обрабатывается
 // как remove() примера (#185): из examples убирается; нетронутая запись
 // уходит из items, надгробие остаётся; изменённая остаётся скрытой.
+// То же — при «Импорт JSON (заменить)» вставленного рабочего файла
+// (тесты (з)/(з2)).
 //
 // Рабочие файлы собираются из текущего ассета. «Канон 2.5» — запись без
 // efficiencyMin (ассет v1, #160 B добавила только этот ключ), «канон 2.6»
@@ -71,7 +73,8 @@ void main() {
   /// [hidden] — ещё и скрыто. [canon26] false — записи без efficiencyMin
   /// (файл 2.4/2.5, baseVersion 1), true — как в ассете (baseVersion =
   /// версии ассета). [edit] — правка записи [hidden] в файле.
-  void writeMaterials(
+  /// Документ рабочего файла (как exportJson) — см. [writeMaterials].
+  Map<String, dynamic> materialsDoc(
       {bool canon26 = false,
       String? hidden = hiddenName,
       bool keepHiddenItem = true,
@@ -92,14 +95,25 @@ void main() {
       if (edit != null) edit(items.firstWhere((e) => e['name'] == hidden));
       if (!keepHiddenItem) items.removeWhere((e) => e['name'] == hidden);
     }
-    materialsFile().writeAsStringSync(jsonEncode({
+    return {
       'baseVersion': canon26 ? a['version'] : 1,
       'items': items,
       'hidden': [if (hidden != null) normalizeEntryName(hidden)],
       'examples': names,
       'examplesRemoved': false,
-    }));
+    };
   }
+
+  void writeMaterials(
+          {bool canon26 = false,
+          String? hidden = hiddenName,
+          bool keepHiddenItem = true,
+          void Function(Map<String, dynamic>)? edit}) =>
+      materialsFile().writeAsStringSync(jsonEncode(materialsDoc(
+          canon26: canon26,
+          hidden: hidden,
+          keepHiddenItem: keepHiddenItem,
+          edit: edit)));
 
   Map<String, dynamic> saved(File f) =>
       jsonDecode(f.readAsStringSync()) as Map<String, dynamic>;
@@ -234,6 +248,42 @@ void main() {
     expect(saved(dustFile())['examples'],
         isNot(contains(normalizeEntryName(hidden))));
     expect(writes, 1);
+  });
+
+  // (з) «Импорт JSON (заменить)» полного рабочего файла 2.4/2.5
+  // (exportJson: examples и hidden как есть) — нормализация сразу, без
+  // перезагрузки.
+  test(
+      '(з) importJson файла 2.4/2.5, М709 в examples и hidden, запись = '
+      'канон → сразу после импорта не пример, нет в allItems, скрыта',
+      () async {
+    final s = materials();
+    await s.load(); // первый запуск: рабочий файл — копия ассета
+    await s.importJson(jsonEncode(materialsDoc()));
+
+    expect(s.isExample(hiddenName), isFalse);
+    expect(s.isHidden(hiddenName), isTrue);
+    expect(names(s.allItems, (m) => (m as FilterMaterial).name),
+        isNot(contains(hiddenName)),
+        reason: 'импорт оставил нетронутую скрытую запись в списке');
+    expect(s.examplesCount, visibleExamples(s, (m) => m.name));
+    expect(s.examplesCount, 17);
+    expect(saved(materialsFile())['examples'],
+        isNot(contains(normalizeEntryName(hiddenName))),
+        reason: 'в записанном файле М709 осталась в examples');
+  });
+
+  test(
+      '(з2) importJson того же файла с изменённой М709 → осталась в '
+      'allItems с правкой, скрыта, не пример', () async {
+    final s = materials();
+    await s.load();
+    await s.importJson(jsonEncode(materialsDoc(edit: (e) => e['perm'] = 216)));
+
+    expect(s.find(hiddenName)?.perm, 216);
+    expect(s.isHidden(hiddenName), isTrue);
+    expect(s.isExample(hiddenName), isFalse);
+    expect(s.examplesCount, 17);
   });
 
   testWidgets(
