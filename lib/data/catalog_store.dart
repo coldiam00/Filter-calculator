@@ -94,7 +94,8 @@ class CatalogStore<T> extends ChangeNotifier {
 
   /// Заводские примеры (нормализованные имена): подмножество
   /// [_factoryCanonical]. Определяется побайтовым сравнением
-  /// с канонической записью.
+  /// с канонической записью (при миграции файлов ≤ 2.3.0 — без
+  /// отсутствующих необязательных полей, #185).
   final Set<String> _examples = {};
 
   /// Пользователь явно удалил все примеры (кнопка «удалить все примеры»).
@@ -238,6 +239,9 @@ class CatalogStore<T> extends ChangeNotifier {
     final factoryDoc =
         jsonDecode(await _factoryLoader()) as Map<String, dynamic>;
     _factoryVersion = factoryDoc['version'] as int;
+    // Эталон — через _fromJson/_toJson, как и запись рабочего файла:
+    // на совпадении порядка ключей держится миграция #185
+    // ([_matchesCanonWithoutAbsent]). Не строить из сырого ассета.
     _factoryCanonical
       ..clear()
       ..addEntries(
@@ -334,13 +338,31 @@ class CatalogStore<T> extends ChangeNotifier {
         _examples.clear();
         _examplesRemoved = false;
       } else if (!doc.containsKey('examples')) {
-        // Миграция: метку получают только записи, побайтно совпадающие
-        // с заводским эталоном. Ноль меток = примеров здесь нет.
+        // Миграция: метку получают только записи, совпадающие с
+        // заводским эталоном (#185: без необязательных полей, которых
+        // в записи нет, — см. [_matchesCanonWithoutAbsent]). Ноль меток =
+        // примеров здесь нет.
+        // Скрытая заводская запись (#185). 2.3.0 при удалении заводской
+        // записи оставляла её в items и добавляла имя в hidden. Миграция
+        // повторяет то, что текущая версия делает при удалении (remove()):
+        // - совпала с эталоном (нетронутый пример) — запись убирается из
+        //   _items, надгробие остаётся, примером не помечается. В экспорт
+        //   не попадает; данные не теряются — resetToFactory вернёт её;
+        // - не совпала (изменена, потом удалена) — не трогаем: скрыта,
+        //   не пример, правка сохранена.
+        // _hidden к этому месту уже прочитан, ключи в нём нормализованы,
+        // как и entry.key.
         _examples.clear();
         for (final entry in _factoryCanonical.entries) {
           final name = entry.key;
           final item = find(name);
-          if (item != null && jsonEncode(_toJson(item)) == entry.value) {
+          if (item == null ||
+              !_matchesCanonWithoutAbsent(item, entry.value)) {
+            continue;
+          }
+          if (_hidden.contains(name)) {
+            _items.removeWhere((m) => normalizeEntryName(_nameOf(m)) == name);
+          } else {
             _examples.add(name);
           }
         }
@@ -374,6 +396,31 @@ class CatalogStore<T> extends ChangeNotifier {
     }
     _loaded = true;
     notifyListeners();
+  }
+
+  /// Запись из рабочего файла без ключа examples (≤ 2.3.0) совпадает
+  /// с эталоном [canonical] (#185). Эталон с тех пор мог получить
+  /// необязательные поля (efficiencyMin, #160 B), которых в старой записи
+  /// нет. Поэтому из эталона выбрасываются ключи верхнего уровня,
+  /// отсутствующие в записи, а остаток сравнивается побайтно.
+  ///
+  /// Список необязательных полей не ведётся: запись сериализуется
+  /// текущим [_toJson], а он опускает только поля, которые пишет условно
+  /// (`if (x != null)`). Обязательные поля пишутся всегда, в том числе
+  /// null, и сравниваются строго, как и всё, что в записи есть (вложенный
+  /// provenance — целиком). Лишний ключ в записи — несовпадение.
+  ///
+  /// Сравниваются строки jsonEncode, значит, важен порядок ключей. Он
+  /// совпадает, потому что [_factoryCanonical] строится тем же
+  /// `_toJson(_fromJson(...))`, что и запись (см. [load]), а removeWhere
+  /// порядок оставшихся ключей сохраняет. Эталон из сырого ассета
+  /// (без _fromJson/_toJson) этот инвариант сломает.
+  bool _matchesCanonWithoutAbsent(T item, String canonical) {
+    final record = jsonEncode(_toJson(item));
+    final present = (jsonDecode(record) as Map<String, dynamic>).keys.toSet();
+    final canon = jsonDecode(canonical) as Map<String, dynamic>
+      ..removeWhere((key, _) => !present.contains(key));
+    return record == jsonEncode(canon);
   }
 
   /// Карантин битого рабочего файла (#108): переименование в
