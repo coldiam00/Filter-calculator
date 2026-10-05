@@ -333,6 +333,7 @@ class CatalogStore<T> extends ChangeNotifier {
       // записать список и пересохранить рабочий файл (один раз).
       // Новый формат: 'examples' хранится в рабочем файле, читается
       // напрямую.
+      var normalized = false;
       if (doc == null) {
         // Битый файл — примеры не определены, заводской слой показан.
         _examples.clear();
@@ -382,7 +383,12 @@ class CatalogStore<T> extends ChangeNotifier {
           ..clear()
           ..addAll((doc['examples'] as List<dynamic>).cast<String>());
         _examplesRemoved = doc['examplesRemoved'] as bool? ?? false;
+        // #210: «пример + скрыта» из файлов, прошедших 2.3.0 → 2.4/2.5.
+        // До _mergeFactory: иначе он обновил бы скрытый «пример» до
+        // канона (и затёр бы правку, если запись изменена).
+        normalized = _normalizeHiddenExamples();
       }
+      var merged = false;
       if (_loadError == null &&
           _saveError == null && // ревью #112: писать всё равно некуда —
           // подхват заводских откладывается до следующего запуска
@@ -392,10 +398,48 @@ class CatalogStore<T> extends ChangeNotifier {
         await _trySaveOnLoad('Новые заводские записи подхвачены, но '
             'записать рабочий файл не удалось. Подхват повторится при '
             'следующем запуске');
+        merged = true;
+      }
+      // #210: пересохранить один раз и только если нормализация что-то
+      // изменила (подхват выше уже записал файл целиком).
+      if (normalized && !merged) {
+        await _trySaveOnLoad('Список примеров исправлен, но записать '
+            'рабочий файл не удалось');
       }
     }
     _loaded = true;
     notifyListeners();
+  }
+
+  /// Нормализация «пример + скрыта» (#210). Такое состояние оставила
+  /// побайтная миграция #116 в файлах, прошедших 2.3.0 → 2.4/2.5: запись,
+  /// удалённая в 2.3.0, стала примером, а надгробие осталось. Текущий код
+  /// его не создаёт, а делает то же, что remove() и миграция #185:
+  /// - имя убирается из [_examples];
+  /// - запись совпадает с эталоном ([_matchesCanonWithoutAbsent]: и канон
+  ///   2.5 без efficiencyMin, и канон 2.6 с ним) — убирается из [_items],
+  ///   надгробие остаётся;
+  /// - не совпадает — остаётся в [_items] скрытой, не примером;
+  /// - записи нет — только убирается из [_examples].
+  /// [_examplesRemoved] не трогается: его ставит только явное действие
+  /// пользователя или миграция без examples. Возвращает true, если
+  /// что-то изменилось.
+  bool _normalizeHiddenExamples() {
+    final both = [
+      for (final name in _examples)
+        if (_hidden.contains(name)) name,
+    ];
+    for (final name in both) {
+      _examples.remove(name);
+      final item = find(name);
+      final canonical = _factoryCanonical[name];
+      if (item != null &&
+          canonical != null &&
+          _matchesCanonWithoutAbsent(item, canonical)) {
+        _items.removeWhere((m) => normalizeEntryName(_nameOf(m)) == name);
+      }
+    }
+    return both.isNotEmpty;
   }
 
   /// Запись из рабочего файла без ключа examples (≤ 2.3.0) совпадает
@@ -658,6 +702,9 @@ class CatalogStore<T> extends ChangeNotifier {
     // «Импорт JSON (заменить)» из части 2 (#116).
     _examplesRemoved =
         (doc['examplesRemoved'] as bool?) ?? _examples.isEmpty;
+    // #210: вставленный вручную рабочий файл 2.4/2.5 может нести
+    // «пример + скрыта» — то же исправление, что при загрузке.
+    _normalizeHiddenExamples();
     await _save();
   }
 
